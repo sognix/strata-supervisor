@@ -117,8 +117,9 @@ If you already have the files of such a model, Strata can use them instead of do
    ```
 2. Set **Own GGUF files** in the container settings to the parent folder, here `/mnt/user/gguf`. It is mounted
    at `/models`.
-3. **New config** → tab **GGUF file** → pick the folder. The UI reads the file header and proposes Family and
-   Version; check them. Folders that cannot be used are greyed out with the reason.
+3. **New config** → tab **GGUF file** → pick the folder. The UI asks Strata which model the files are and fills
+   in Family and Version. If Strata does not recognise them, its reason is shown under the folder and you choose
+   Family and Version yourself. Folders that cannot be used are greyed out with the reason.
 4. **Check download** should say that the model itself is not downloaded. Strata still writes prepared data
    (tens of GB) and, if missing, the draft layer (about 5 GB) into `/data`.
 5. Load as usual.

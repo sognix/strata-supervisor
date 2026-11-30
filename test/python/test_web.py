@@ -258,6 +258,29 @@ class WebTest(unittest.TestCase):
         status, body = self.call("GET", "/api/own-models")
         self.assertEqual((status, body["exists"], body["folders"]), (200, False, []))
 
+    def test_identify_own_folder(self) -> None:
+        models = Path(self._tmp.name) / "models"
+        for name in ("orca", "unknown", "garbage"):
+            (models / name).mkdir(parents=True)
+            (models / name / "m.gguf").write_bytes(b"GGUF")
+        self.app.models_root = models
+        Path(os.environ["FAKE_STRATA_STATE"]).mkdir(exist_ok=True)
+        status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "orca")})
+        self.assertEqual((status, body["ok"], body["family"], body["model"]), (200, True, "unsloth", "UD-IQ3_XXS"))
+        status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "unknown")})
+        self.assertEqual((body["ok"], body["code"], body["message"]), (False, 5, "These files cannot be used as they are."))
+        status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "garbage")})
+        self.assertFalse(body["ok"])
+        self.assertIn("could not check", body["message"])
+        log = Path(os.environ["FAKE_STRATA_STATE"]) / "identify.log"
+        self.call("POST", "/api/own-models/identify", {"path": str(models / "orca")})   # kept: not asked again
+        self.assertEqual(log.read_text().count("/orca\n"), 1)
+        (models / "orca" / "m.gguf").write_bytes(b"GGUF more")                       # changed files: asked again
+        self.call("POST", "/api/own-models/identify", {"path": str(models / "orca")})
+        self.assertEqual(log.read_text().count("/orca\n"), 2)
+        for bad in ({"path": "/etc"}, {"path": str(models)}, {}):
+            self.assertEqual(self.call("POST", "/api/own-models/identify", bad)[0], 400)
+
     def test_load_blocked_by_failed_checks(self) -> None:
         self.report.errors.append("engine not usable")
         self.call("POST", "/api/models/m1", {"model": "Q2_0"})

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fake `strata` CLI for local tests without a GPU (IMPLEMENTATION.md, section 11).
 
-Covers only what the supervisor calls: launch, launch --stop, launch --show-key, runtime status.
+Covers only what the supervisor calls: launch (also --plan with only --model-path), launch --stop, launch --show-key,
+runtime status.
 State lives in $FAKE_STRATA_STATE (one file per profile). Every call is appended to calls.log there,
 together with whether STRATA_LAUNCH_KEY was set, so tests can check that the key never is an argument.
 
@@ -63,6 +64,20 @@ def launch(args: list[str]) -> int:
             say("Nothing from `strata launch` is running.")
         return 0
     if "--plan" in args:
+        own = arg_after(args, "--model-path")
+        if own and "--model" not in args:   # only a folder: Strata says which model the files are
+            calls = STATE / "identify.log"
+            with calls.open("a") as log:
+                log.write(own + "\n")
+            if own.endswith("unknown"):
+                say(json.dumps({"schema_version": 1, "ok": False, "error": {"code": 5, "message": "These files cannot be used as they are."}}))
+                return 5
+            if own.endswith("garbage"):
+                say("Traceback (most recent call last):")
+                return 1
+            say(json.dumps({"schema_version": 1, "ok": True, "plan": {"model": {
+                "title": "Qwen3.8-Flash-Next (Unsloth) UD-IQ3_XXS", "family": "unsloth", "model": "UD-IQ3_XXS"}}}))
+            return 0
         if arg_after(args, "--model") == "nope":
             say(json.dumps({"schema_version": 1, "ok": False, "error": {"code": 2, "message": "There is no model nope."}}))
             return 2
