@@ -1,8 +1,8 @@
 """The folders of own GGUF files the UI can offer: one model per sub-folder of /models (Strata's docs/DOCKER.md).
 
-Strata runs only its own models (docs/MODELS.md), so a folder is described, not judged: its shards, whether
-they are complete, and what the first file's header says. The architectures of the models Strata itself
-downloaded are returned too, so the page can point out a folder whose architecture Strata has not shown here.
+`scan` describes a folder: its shards, whether they are complete, and what the first file's header says. Which
+of Strata's models the files are is Strata's call: `identify` asks it (`strata launch --plan --model-path`) and
+passes its answer on, its refusal text unchanged (IMPLEMENTATION.md, section 7, "Own GGUF folders").
 """
 
 from __future__ import annotations
@@ -10,8 +10,10 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-
+from ..core.commands import Runner, first_json
 from .gguf import GgufError, read_header
+
+IDENTIFY_TIMEOUT_S = 60.0  # measured about 1 s for an 85 GB folder (0.2.22); Strata reads headers, not the files
 
 SHARD = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
@@ -115,3 +117,48 @@ def strata_architectures(models_dir: Path) -> set[str]:
         if isinstance(arch, str):
             found.add(arch)
     return found
+
+
+def folder_key(folder: Path) -> tuple:
+    """Name, size and change time of each .gguf file: a changed folder is asked about again."""
+    out = []
+    for path in _ggufs(folder):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        out.append((path.name, st.st_size, st.st_mtime_ns))
+    return tuple(out)
+
+
+def identify(strata_bin: Path, folder: Path, runner: Runner) -> dict:
+    """Which of Strata's models the files in `folder` are, in Strata's own words.
+
+    Runs `strata launch --plan` with only the folder, no version or family, so Strata picks them (it does, from the
+    files; checked with 0.2.22). Changes nothing. Returns {"ok", "family", "model", "title", "message", "code"}:
+    ok with family and version when Strata takes the folder, else Strata's message, or ours when its answer
+    cannot be read.
+    """
+    out: dict = {"path": str(folder), "ok": False, "family": None, "model": None, "title": None,
+                 "message": None, "code": None}
+    code, stdout = runner([str(strata_bin), "launch", "--plan", "--output", "json", "--yes",
+                           "--model-path", str(folder)], IDENTIFY_TIMEOUT_S)
+    data = first_json(stdout)
+    if not isinstance(data, dict):
+        out["code"] = code
+        out["message"] = f"Strata could not check this folder (exit code {code})."
+        return out
+    if data.get("ok") is True:
+        model = (data.get("plan") or {}).get("model") or {}
+        if isinstance(model, dict) and isinstance(model.get("model"), str) and model["model"]:
+            fam = model.get("family")
+            out.update(ok=True, family=fam if isinstance(fam, str) else "", model=model["model"],
+                       title=model.get("title") if isinstance(model.get("title"), str) else None)
+            return out
+        out["message"] = "Strata accepted this folder but did not say which model it is."
+        return out
+    error = data.get("error") or {}
+    out["code"] = error.get("code", code) if isinstance(error, dict) else code
+    msg = error.get("message") if isinstance(error, dict) else None
+    out["message"] = msg if isinstance(msg, str) and msg else f"Strata could not check this folder (exit code {code})."
+    return out

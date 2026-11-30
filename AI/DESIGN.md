@@ -19,7 +19,7 @@ The "Model" section of the config form has two tabs, **Prepared Strata model** a
 ### Own GGUF files
 
 - Tab "GGUF file": a dropdown "Folder" with the subfolders of `/models`, no free path, no "Other folder" box. Unusable entries are greyed out with a reason; a saved path outside `/models` stays as an entry (`GET /api/own-models`, `strata/own_models.py`).
-- Only the header of the first file is read (`strata/gguf.py`: architecture, name, repo URL, `general.file_type`, trained context), never the file name (names are free). Family is proposed when name or repo URL match exactly one Strata family; Version when the family has one, or `general.file_type` matches exactly one version name.
+- Choosing a folder asks Strata which model the files are (`POST /api/own-models/identify`, `strata launch --plan --model-path` without a version) and sets Family and Version from its answer. Under the folder: a green "recognised" badge with Strata's title, or a red "not recognised" badge with Strata's message unchanged; then Family and Version stay empty for a choice by hand. The supervisor does not guess (IMPLEMENTATION.md, section 7, "Own GGUF folders"). The header of the first file (`strata/gguf.py`) is still read for the trained context.
 - Strata starts only its own models (`docs/MODELS.md`); an arbitrary GGUF like Gemma does not work.
 
 ## 2. Form sections
