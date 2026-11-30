@@ -132,8 +132,11 @@ const fmtGiB = (bytes) => (bytes / GIB).toFixed(1) + " GiB";
 const go = (hash) => { location.hash = hash; };
 
 function setPre(pre, lines, emptyText) {
+  const text = lines.length ? lines.join("\n") : emptyText;
+  // Same text: leave the node alone, so a selection in the log survives the 2 s poll.
+  if (pre.textContent === text) return;
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = lines.length ? lines.join("\n") : emptyText;
+  pre.textContent = text;
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -682,7 +685,9 @@ function settingsForm(body, name, entry) {
   const chosen = el("div", { class: "chosen" });
   const picker = el("div", { class: "picker hidden" });
   let ownModels = null;       // /api/own-models
-  const folderField = field("Folder", pathInput, "a folder in /models with the .gguf files of one model");
+  const folderNote = el("span", { class: "chosen" });   // Strata's answer for the chosen folder (pickFolder)
+  const folderField = el("label", { class: "f" }, el("b", {}, "Folder"), pathInput,
+    el("i", {}, "a folder in /models with the .gguf files of one model; Strata says which model it is"), folderNote);
   const versionExplain = el("i");
   const modelFields = el("div", { class: "fields" },
     field("Name", nameInput, entry ? "fixed once saved" : "lowercase, used for Strata's preset"),
@@ -942,36 +947,26 @@ function settingsForm(body, name, entry) {
     pathInput.replaceChildren(...opts.map(([v, t, off]) => el("option", { value: v, disabled: off, selected: v === current && v !== "" }, t)));
   }
 
-  /** Strata's family for a GGUF header: its name and repository named against the catalog. null when not clear. */
-  function familyFromHeader(h) {
-    if (!h) return null;
-    const text = [h.name, h.repo_url, h.basename, h.finetune].filter(Boolean).join(" ").toLowerCase();
-    const families = new Set(cat.rows.map((r) => r.family));
-    const words = [["coder", "coder"], ["swift", "swift"], ["unsloth", "unsloth"], ["gyro", "gyro"], ["nvfp4", "nvfp4"]];
-    const hits = words.filter(([w, fam]) => families.has(fam) && text.includes(w)).map(([, fam]) => fam);
-    if (hits.length === 1) return hits[0];
-    if (!hits.length && families.has("qwen36") && /qwen3[._-]?6|35b[-_]?a3b/.test(text)) return "qwen36";
-    if (!hits.length && families.has("qwen") && /qwen3[._-]?8|flash.next|gsq-rco/.test(text)) return "qwen";
-    return null;
-  }
-
-  function versionFromHeader(family, h) {
-    const rows = cat.rows.filter((r) => r.family === family);
-    if (rows.length === 1) return rows[0].model;
-    const ft = h && h.file_type_name ? h.file_type_name.toLowerCase() : "";
-    const match = rows.find((r) => (r.model || "").toLowerCase() === ft);
-    return match ? match.model : "";
-  }
-
-  /** A folder was chosen: family and version from its header when that is clear. */
-  function pickFolder() {
-    const folder = ((ownModels && ownModels.folders) || []).find((fo) => fo.path === pathInput.value);
-    if (!folder) return;
-    const h = folder.header || {};
-    const fam = familyFromHeader(h);
-    if (fam) {
-      const version = versionFromHeader(fam, h);
-      setModel(fam, version || (familyInput.value === fam ? modelInput.value : ""));
+  /**
+   * A folder was chosen: Strata says which of its models the files are (POST /api/own-models/identify), and family
+   * and version follow its answer. Nothing is guessed here: when Strata does not take the folder, its own words are
+   * shown and family and version stay empty for a choice by hand.
+   */
+  async function pickFolder() {
+    const path = pathInput.value;
+    const folder = ((ownModels && ownModels.folders) || []).find((fo) => fo.path === path);
+    if (!folder) { folderNote.replaceChildren(); return; }
+    folderNote.replaceChildren(el("span", { class: "hint" }, "Asking Strata which model these files are…"));
+    let answer;
+    try { answer = await api("/api/own-models/identify", { path }); } catch (e) { answer = { ok: false, failed: e.message }; }
+    if (pathInput.value !== path) return;   // another folder was chosen meanwhile
+    if (answer.ok) {
+      setModel(answer.family || "", answer.model);
+      folderNote.replaceChildren(badge("recognised", "ok"), el("span", { class: "hint" }, "Strata: ", answer.title || `${answer.family} ${answer.model}`));
+    } else {
+      setModel("", "");
+      folderNote.replaceChildren(badge("not recognised", "bad"), el("span", { class: "hint" },
+        answer.failed ? `Could not ask Strata: ${answer.failed}` : `Strata: ${answer.message || "no answer."}`));
     }
     if (!entry && (!nameInput.value || nameInput.value === autoName)) {
       const row = catalogRow({ model: modelInput.value, family: familyInput.value });

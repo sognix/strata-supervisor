@@ -202,6 +202,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/changelog/seen":
                 self._send_json(200, app.changelog_seen())
                 return
+            if path == "/api/own-models/identify":
+                self._send_json(200, app.identify_own_model(body))
+                return
             if path == "/api/model-files/delete":
                 self._send_json(200, app.delete_model_file(body))
                 return

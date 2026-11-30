@@ -76,6 +76,8 @@ class AppState:
     _gpu_cache: commands.Cached | None = field(default=None, repr=False)
     _own_cache: commands.Cached | None = field(default=None, repr=False)
     _trained_cache: commands.Cached | None = field(default=None, repr=False)
+    _identified: dict = field(default_factory=dict, repr=False)     # folder path -> (own_models.folder_key, answer)
+    _identify_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
         self._gpu_cache = commands.Cached(self._query_gpus, STATUS_CACHE_S)  # one nvidia-smi run per 2 s, not per tab
@@ -207,6 +209,26 @@ class AppState:
     def own_models(self) -> dict:
         """The folders under /models for the form's GGUF list. Read again at most every 10 s."""
         return self._own_cache.get()
+
+    def identify_own_model(self, body: dict) -> dict:
+        """Ask Strata which model the files in one /models folder are (own_models.identify).
+
+        Only a folder the list offers. One question at a time; the answer is kept until the folder's files change.
+        """
+        path = body.get("path")
+        folders = {f["path"]: f for f in (self._own_cache.get().get("folders") or [])}
+        if not isinstance(path, str) or path not in folders:
+            raise mc.ConfigError("Choose a folder from the list.")
+        folder = Path(path)
+        with self._identify_lock:
+            key = own_models.folder_key(folder)
+            kept = self._identified.get(path)
+            if kept and kept[0] == key:
+                return kept[1]
+            answer = own_models.identify(self.strata_bin, folder, self.runner)
+            if answer["ok"] or answer["code"] not in (-1, None):   # a timeout or a crash is asked again
+                self._identified[path] = (key, answer)
+            return answer
 
     def _redact(self, lines: list[str]) -> list[str]:
         key = self.report.api_key or ""
