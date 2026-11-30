@@ -132,8 +132,11 @@ const fmtGiB = (bytes) => (bytes / GIB).toFixed(1) + " GiB";
 const go = (hash) => { location.hash = hash; };
 
 function setPre(pre, lines, emptyText) {
+  const text = lines.length ? lines.join("\n") : emptyText;
+  // Same text: leave the node alone, so a selection in the log survives the 2 s poll.
+  if (pre.textContent === text) return;
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = lines.length ? lines.join("\n") : emptyText;
+  pre.textContent = text;
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
