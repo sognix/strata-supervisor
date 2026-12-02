@@ -3,6 +3,14 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.8] - 2026-11-30
+
+Built on Strata `0.2.22`.
+
+- When selecting a folder of custom GGUF files, the UI now asks Strata to identify the model and automatically fills in the family and version fields if recognized.
+- If Strata cannot identify the model in the selected folder, the UI displays Strata's specific error message instead of guessing based on file headers.
+- Fixed an issue where text selections in log views were lost during automatic updates.
+
 ## [v1.0.7] - 2026-11-27
 
 Built on Strata `0.2.22`.

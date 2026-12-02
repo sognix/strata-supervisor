@@ -22,7 +22,13 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.7&#xD;
+  <Changes>### v1.0.8&#xD;
+- When selecting a folder of custom GGUF files, the UI now asks Strata to identify the model and automatically fills in the family and version fields if recognized.&#xD;
+- If Strata cannot identify the model in the selected folder, the UI displays Strata's specific error message instead of guessing based on file headers.&#xD;
+- Fixed an issue where text selections in log views were lost during automatic updates.&#xD;
+- Built on Strata 0.2.22.&#xD;
+&#xD;
+### v1.0.7&#xD;
 - The OpenAI- and Anthropic-compatible API is now available under /v1 on the web UI port, so you can use a single host port for both the interface and API calls; the separate API port remains optional for direct connections.&#xD;
 - The KV format options in the model settings now adapt to the specific model family, offering relevant choices like fp16 and fp8 for Qwen3.6 or Inkling-2-Mini, and hiding the option entirely for Hy4-Flash.&#xD;
 - A new "Strata's choice" option is available for GPU roles, allowing Strata to automatically select which cards to use and their roles when the model loads.&#xD;
