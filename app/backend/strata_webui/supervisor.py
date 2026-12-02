@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .core.commands import run_command
 from .core.logbuf import log  # printed and kept for the web UI's Logs page
+from .core.messages import supervisor_error
 from .core.ownership import Owner, owner_from_env
 from .host.gpus import source_for_backend
 from .host.startup import Paths, Report, run_checks
@@ -31,14 +32,14 @@ def print_report(report: Report) -> None:
         log("[i]", note)
     for warning in report.warnings:
         log("[!]", warning)
-    for error in report.errors:
-        log("[X]", error)
+    # Tagged once here: the page shows the same list (status "checks.errors"), and supervisor_error logs it.
+    report.errors[:] = [supervisor_error(error, key=f"start-check-{i}") for i, error in enumerate(report.errors)]
     if report.memory_limit_bytes is not None:
         log("[i]", f"Container RAM limit: {report.memory_limit_bytes / 1024**3:.1f} GiB.")
     if report.can_load:
         log("[i]", f"Start checks passed (backend {report.backend}).")
     else:
-        log("[X]", "Start checks failed: loading a model stays blocked until this is fixed and the container is restarted.")
+        supervisor_error("Start checks failed: loading a model stays blocked until this is fixed and the container is restarted.")
 
 
 def print_gpus(backend: str | None) -> None:
@@ -48,7 +49,7 @@ def print_gpus(backend: str | None) -> None:
         return
     result = source.query()
     if result.error:
-        log("[X]", result.error)
+        supervisor_error(result.error, key="gpu-query")
     for gpu in result.gpus:
         vram = f"{gpu.vram_used_mib}/{gpu.vram_total_mib} MiB used" if gpu.vram_total_mib is not None else "VRAM unknown"
         log("[i]", f"Card {gpu.index}: {gpu.name} ({gpu.pci_bus_id}), {vram}.")
@@ -68,7 +69,7 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
 
     placeholder = Placeholder(report.port)
     if not placeholder.hold():
-        log("[X]", f"{placeholder.error} The API port placeholder is not running.")
+        supervisor_error(f"{placeholder.error} The API port placeholder is not running.")
     launch_control = Launcher(paths.strata_bin, port=report.port, data_dir=paths.data / "Strata-data",
                               api_key=report.api_key, placeholder=placeholder)
     app = api.AppState(
@@ -90,7 +91,7 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
     try:
         http_server = server.make_server(app, report.ui_port, api_port=report.port)
     except OSError as exc:
-        log("[X]", f"The web UI cannot listen on port {report.ui_port} ({exc}). Set UI_PORT to a free port.")
+        supervisor_error(f"The web UI cannot listen on port {report.ui_port} ({exc}). Set UI_PORT to a free port.")
         placeholder.release()
         return 1
     threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()

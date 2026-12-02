@@ -14,6 +14,9 @@ The "Model" section of the config form has two tabs, **Prepared Strata model** a
 - **Selecting** fills Version, Family and a name proposal (e.g. `q2_0-32k`, `coder-iq1_m-32k`). Not the context: the catalog has no default context per model.
 - With "Prepared", `model_path` is saved empty. Never put the Strata model's path there: a value switches Strata to "own files" and it starts the model differently. Strata finds its models under `/data/Strata-data/models` itself.
 - **Fit marker:** each prepared model is green ("fits": experts fit on cards and RAM without SSD), yellow ("SSD reads": only with RAM budget or "From the model files") or red ("too big": what does not fit on the cards exceeds RAM plus swap). Uses what the container may use (`memory.max`, `memory.swap.max`), host values only without a limit. Basis: the "Only what no card holds" estimate plus 4 GiB headroom Strata needs for locking RAM (`AMD_HIP_PERFORMANCE.md`). Cards, context, KV format, parallel requests and reserve from the form count.
+- **Versions Strata no longer offers** (Strata 0.2.23, Inkling-2-Mini's Unsloth builds): listed only while installed, with a yellow "no longer offered" badge next to "on disk" and the hint that the files keep working but cannot be downloaded again. An installed file older than the one Strata has now (Inkling's 0.2.22 `SQ-20` or picture reader, `inkling_family.has_newer_file`) gets a blue "update available" badge, also next to "no longer offered". Both in the list and under the chosen model.
+- **Update of an old file:** "update available" in the form is a link to the Models page. There the old file has an info box under its path, first Strata's words (`Strata info: A newer file of this model is available (re-run setup for it); …`), then ours (`Strata Supervisor info: Update will re-run the setup for it.`), and a green download arrow left of the bin, drawn like it. A click asks first, then runs Strata's setup. While it runs, the arrow becomes a green round arrow that turns, the top bar says "updating <file>" with the loading dot, and the other buttons are greyed out; no log window on the page; the setup's output is on the Logs page under "Launch output", which shows Strata's last output, a launch or this setup (user, 2026-12-02). A failure is a banner with Strata's `[X]` line (`Strata error:`); the end is logged.
+- **Models page, old files:** a file an older Strata wrote and this one still uses (Inkling's 0.2.22 picture reader and `SQ-20`) shows "used by …" while the file of the current name is missing; the old drafters (`mtp.safetensors`, the DSpark GGUF) show a yellow "old drafter, not used since Strata 0.2.23" when no config uses them.
 - **"Version"** (formerly "Model size"): Strata's name for `--model`, not always a quantization (`Gyro-S`, `IST-DAS-2.00bpw`). Family and Version are dropdowns from the catalog; text fields only when the catalog cannot be read.
 
 ### Own GGUF files
@@ -54,6 +57,7 @@ The old problem: background, boxes, fields and buttons had the same grey; nothin
 7. More space between sections, less inside.
 8. Monospace for values: paths, names, MiB, GiB, `--set` rows.
 9. Light and dark theme; sidebar and top bar as before.
+10. Top bar: while a model loads, runs or unloads, a red button left of the state badge cancels the load or unloads it ("Cancel loading", "Unload", "Unloading…" greyed out), from every page, with the same question as the button on the model's page (2026-12-02).
 
 ## 4. RAM budget from the container limit
 

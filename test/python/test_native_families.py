@@ -44,6 +44,11 @@ class NativeFlagsTest(unittest.TestCase):
         self.assertIn("fp8", q36("fp8"))
         self.assertNotIn("--kv", q36(""))
         self.assertNotIn("--kv", q36("int8"))
+        # Ornith-1.5-35B-A3B (Strata 0.2.23): the same engine path and widths as Qwen3.6
+        orn = lambda kv: mc.to_flags(cfg(model="Q4_K_M", family="ornith", kv=kv))  # noqa: E731
+        self.assertEqual(orn("fp16")[orn("fp16").index("--kv") + 1], "fp16")
+        self.assertNotIn("--kv", orn(""))
+        self.assertNotIn("--kv", orn("int8"))
         for family, kv in (("qwen36", "k8v4x"), ("qwen36", "fp4"), ("qwen", "fp8"), ("qwen", "")):
             with self.assertRaises(mc.ConfigError, msg=(family, kv)):
                 cfg(model="Q2_0", family=family, kv=kv)
@@ -132,7 +137,8 @@ class _Strata:
             {"family": "qwen36", "title": "Qwen3.6-35B-A3B", "sizes": [{"model": "UD-Q4_K_XL", "context_fit": {"fixed_gb": 2.0}}]},
             {"family": "hy4-flash", "title": "Tencent Hy4-Flash", "sizes": [{"model": "SQ-64", "download_gb": 130.5,
                 "hy4": {"placement": {"vram_gb": 15.0, "ram_gb": 40.0, "ssd_gb": 1.2}, "mode": "near_resident_ssd", "context": 131072}}]},
-            {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"}, {"model": "UD-IQ1_S"}]},
+            {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
+                {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
 class Catalog:
     strata = _Strata()
@@ -154,19 +160,23 @@ def size_of(name):
     return FILES.get(name)
 """
 
-# strata_control/inkling_family.py of Strata 0.2.21: files_of() still names the DSpark GGUF, setup fetches mtp.safetensors
+# strata_control/inkling_family.py of Strata 0.2.24: DFlash 2 (dflash2.safetensors) beside every build, named only with
+# drafter=True; the 0.2.22 picture reader and SQ-20 file are still accepted, the old drafters are kept but unused
 FAKE_INKLING = """
 MTP_FILE = "mtp.safetensors"
 DSPARK_GGUF_FILE = "dspark-Inkling-2-Mini-Q8_0.gguf"
-FILES = {MTP_FILE: 636, DSPARK_GGUF_FILE: 402, "Inkling-2-Mini-UD-IQ1_S.gguf": 7764, "Inkling-2-Mini-SQ-10.strata": 10470,
-         "Inkling-2-Mini-Vision.strata": 637}
+DFLASH2_FILE = "dflash2.safetensors"
+VISION_FILE = "Inkling-2-Mini-Vision-v2.strata"
+VISION_FILE_V1 = "Inkling-2-Mini-Vision.strata"
+LEGACY_BUILD_FILES = {"SQ-20": ("Inkling-2-Mini-SQ-20.strata",)}
+FILES = {DFLASH2_FILE: 552, "Inkling-2-Mini-UD-IQ1_S.gguf": 7764, "Inkling-2-Mini-SQ-10.strata": 10470,
+         "Inkling-2-Mini-SQv2-20.strata": 19375, VISION_FILE: 637}
 def is_gguf_build(build):
     return build.startswith("UD-")
-def files_of(build, vision=True, dspark=True):
-    out = ["Inkling-2-Mini-" + build + (".gguf" if is_gguf_build(build) else ".strata")]
-    if is_gguf_build(build) and dspark:
-        out.append(DSPARK_GGUF_FILE)
-    return out + (["Inkling-2-Mini-Vision.strata"] if vision else [])
+def build_file(build):
+    return {"SQ-20": "Inkling-2-Mini-SQv2-20.strata"}.get(build) or "Inkling-2-Mini-" + build + (".gguf" if is_gguf_build(build) else ".strata")
+def files_of(build, vision=True, dspark=False, drafter=False):
+    return [build_file(build)] + ([VISION_FILE] if vision else []) + ([DFLASH2_FILE] if drafter else [])
 def size_of(name):
     return FILES.get(name)
 """
@@ -189,10 +199,18 @@ class ProbeTest(unittest.TestCase):
         rows = {r["family"]: r for r in all_rows}
         ink = {r["model"]: r for r in all_rows if r["family"] == "inkling-2-mini"}
         self.assertEqual([f["name"] for f in ink["UD-IQ1_S"]["files"]],
-                         ["Inkling-2-Mini-UD-IQ1_S.gguf", "mtp.safetensors", "Inkling-2-Mini-Vision.strata"])
-        self.assertEqual(ink["UD-IQ1_S"]["files"][1]["bytes"], 636)
+                         ["Inkling-2-Mini-UD-IQ1_S.gguf", "Inkling-2-Mini-Vision-v2.strata", "dflash2.safetensors"])
+        self.assertEqual(ink["UD-IQ1_S"]["files"][2]["bytes"], 552)
         self.assertEqual([f["name"] for f in ink["SQ-10"]["files"]],
-                         ["Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-Vision.strata"])
+                         ["Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-Vision-v2.strata", "dflash2.safetensors"])
+        # Strata 0.2.23: what is no longer offered, what has a newer file, and the names an older Strata wrote
+        self.assertFalse(ink["UD-IQ1_S"]["offered"])
+        self.assertTrue(ink["SQ-10"]["offered"])
+        self.assertTrue(ink["SQ-20"]["update"])
+        self.assertFalse(ink["SQ-10"]["update"])
+        self.assertEqual(ink["SQ-20"]["old_files"], ["Inkling-2-Mini-Vision.strata", "Inkling-2-Mini-SQ-20.strata"])
+        self.assertEqual(ink["SQ-10"]["old_files"], ["Inkling-2-Mini-Vision.strata"])
+        self.assertEqual(ink["UD-IQ1_S"]["retired_files"], ["mtp.safetensors", "dspark-Inkling-2-Mini-Q8_0.gguf"])
         hy4 = rows["hy4-flash"]
         self.assertEqual(hy4["native"], "hy4")
         self.assertFalse(hy4["own_path"])                       # not the Qwen3.6 rules
@@ -206,6 +224,8 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(rows["qwen36"]["folder"], "qwen36-UD-Q4_K_XL")
         self.assertEqual(rows["qwen"]["folder"], "Q2_0")
         self.assertIsNone(rows["qwen"]["files"])
+        self.assertEqual(hy4["old_files"], [])                  # only Inkling-2-Mini has renamed files
+        self.assertEqual(rows["qwen"]["retired_files"], [])
 
 
 if __name__ == "__main__":

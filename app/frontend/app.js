@@ -26,9 +26,10 @@ const KV_BYTES = { fp16: 2112, int8: 1056, q4_0: 576, k8v4: 816 };
 const OWN_PATH_STATE_GIB = 0.07e9 / GIB;
 const isOwnPath = (row) => Boolean(row && row.own_path);
 // Families with an engine program and model files of their own (Strata 0.2.18 and later): "hy4" (Tencent Hy4-Flash)
-// and "inkling" (Inkling-2-Mini). No KV format, RAM modes, VRAM reserve or draft layer; the drafter is built into the
-// .strata model file, or for Inkling-2-Mini's GGUF builds a file downloaded with them (mtp.safetensors, Strata 0.2.21).
-// Hy4-Flash drafts by default; Inkling-2-Mini measures at the first start of a setup whether DSpark is faster on this
+// and "inkling" (Inkling-2-Mini). No RAM modes, VRAM reserve or draft layer. Hy4-Flash's drafter is built into the
+// .strata model file; Inkling-2-Mini's is DFlash 2 (Strata 0.2.23), a file Strata downloads beside every build
+// (dflash2.safetensors); without it the model starts without a drafter (inkling_kind.drafter_args).
+// Hy4-Flash drafts by default; Inkling-2-Mini measures at the first start of a setup whether DFlash 2 is faster on this
 // card and keeps it only then (inkling_kind.wants_drafter, "auto"), and leaves it off on a CUDA layer split (#6741).
 // Hy4-Flash answers one request at a time, Inkling-2-Mini up to 64. Several cards (setup.py, install_hy4_flash and
 // install_inkling2, v0.2.20): Hy4-Flash up to 4 on every backend, Inkling-2-Mini up to 4 on CUDA and 2 elsewhere.
@@ -36,12 +37,12 @@ const isOwnPath = (row) => Boolean(row && row.own_path);
 const nativeKind = (row) => (row && row.native) || null;
 // KV formats (model_config.OWN_KV_FORMATS). Flash-Next: its four. Inkling-2-Mini and Qwen3.6 (Strata 0.2.21): their own,
 // "" = Strata's default (no --kv). Inkling: fp16 and fp8, on CUDA also k8v8 and k8v4 (elsewhere Strata turns those into
-// fp8). Qwen3.6: fp32 by default; `strata launch --kv` takes fp16 and fp8 of its widths. Hy4-Flash: none (null).
+// fp8); its default since Strata 0.2.24 is fp8 on NVIDIA, fp16 elsewhere. Qwen3.6 and Ornith (own path): fp32 by default; `strata launch --kv` takes fp16 and fp8 of its widths. Hy4-Flash: none (null).
 const FLASH_KV = [["int8", "int8 (default)"], ["k8v4", "k8v4 (23 % less than int8)"], ["q4_0", "q4_0 (about half of int8)"], ["fp16", "fp16 (twice int8)"]];
 function kvChoices(row, backend) {
   const kind = nativeKind(row);
   if (kind === "hy4") return null;
-  if (kind === "inkling") return [["", "Strata's default"], ["fp16", "fp16"], ["fp8", "fp8 (half of fp16)"],
+  if (kind === "inkling") return [["", "Strata's default (fp8 on NVIDIA, else fp16)"], ["fp16", "fp16"], ["fp8", "fp8 (half of fp16)"],
     ...(backend === "cuda" ? [["k8v8", "k8v8"], ["k8v4", "k8v4"]] : [])];
   if (isOwnPath(row)) return [["", "fp32 (Strata's default)"], ["fp16", "fp16 (half of fp32)"], ["fp8", "fp8 (a quarter of fp32)"]];
   return FLASH_KV;
@@ -52,7 +53,6 @@ const Q36_KV_SHARE = { fp16: 0.5, fp8: 0.25 };
 const Q36_PROMPT_COPY_BYTES = 2048;
 const NATIVE_PARALLEL = { hy4: 1, inkling: 64 };
 const NATIVE_DRAFTER_DEFAULT = { hy4: "on (built into the model file)", inkling: "Strata's choice (measured at the first start)" };
-const nativeGguf = (row) => Boolean(row && Array.isArray(row.files) && row.files.some((x) => /\.gguf$/i.test(x.name)));
 const nativeCardLimit = (kind, backend) => (kind === "hy4" ? 4 : kind === "inkling" ? (backend === "cuda" ? 4 : 2) : Infinity);
 const GB_PER_GIB = GIB / 1e9;
 let idleVramUsed = {};  // VRAM other programs used on each card while no model was loaded (card index -> MiB)
@@ -71,6 +71,9 @@ const ICONS = {
   open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg>',
+  // a round arrow that turns, green, while Strata's setup downloads a newer file (style.css, .spin)
+  busy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.8" fill="currentColor"/></svg>',
   caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
@@ -124,7 +127,8 @@ async function api(path, body) {
   const response = await fetch(path, opts);
   let data = {};
   try { data = await response.json(); } catch (e) { /* empty body */ }
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  // The server tags its refusals itself (core/messages.py); a reply without a text is the supervisor's too.
+  if (!response.ok) throw new Error(data.error || `Strata Supervisor error: HTTP ${response.status}`);
   return data;
 }
 
@@ -349,9 +353,16 @@ function renderShell() {
   if (!status) return;
   const m = status.model;
   const st = m.active ? modelState(m.active) : "stopped";
-  $("top-dot").className = "dot " + st;
-  $("top-state").className = "badge " + st;
-  $("top-state").textContent = m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
+  // Strata's setup for a newer file runs only while no model is loaded, so it takes the model's place here.
+  const run = status.update_run || {};
+  const updating = !m.active && run.running;
+  $("top-dot").className = "dot " + (updating ? "loading" : st);
+  $("top-state").className = "badge " + (updating ? "loading" : st);
+  $("top-state").textContent = updating ? `updating ${run.label}` : m.active ? `${m.active} · ${stateText(st)}` : "no model loaded";
+  // Cancel or unload from every page, not only from the model's own page (DESIGN.md, section 3, point 10).
+  const label = st === "unloading" ? "Unloading…" : st === "loading" ? "Cancel loading" : "Unload";
+  $("top-action").replaceChildren(...(m.active && st !== "stopped" ? [el("button", { class: "danger", title: label,
+    disabled: st === "unloading", onclick: unloadActive }, icon("stop"), label)] : []));
 
   const box = $("banners");
   box.replaceChildren();
@@ -359,10 +370,15 @@ function renderShell() {
   status.checks.errors.forEach((t) => add("error", t));
   if (status.placeholder.error && !m.active) add("error", status.placeholder.error);
   if (status.gpu_error) add("error", status.gpu_error);
-  if (m.error && m.active) add("error", `Strata reports for ${m.active}: ${m.error}`);
+  // Every error text comes tagged from the server: "Strata error:" for Strata's own messages, "Strata Supervisor
+  // error:" for the supervisor's (core/messages.py), and is in the log as well.
+  if (m.active && m.launch_error) add("error", `${m.launch_error} (${m.active})`);
+  if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
+  if (run.error && !run.running) add("error", `${run.error} (update of ${run.label})`);
+  if (status.unload.result && status.unload.result.error) add("error", status.unload.result.error);
   if (status.unload.result && status.unload.result.state !== "stopped")
-    add("error", `Unload did not finish: the model is ${status.unload.result.state}. A new model can be loaded only after it is stopped.`);
+    add("error", `Strata error: Unload did not finish: the model is ${status.unload.result.state}. A new model can be loaded only after it is stopped.`);
 }
 
 function setCrumb(...parts) {
@@ -587,7 +603,7 @@ function overviewTab(body, name, entry) {
 /** Strata's answer to `--plan --output json`: {"schema_version", "ok", "plan": {...}}, a refusal is {"ok": false, "error": {...}}. */
 function renderPlan(box, r) {
   box.replaceChildren();
-  if (!r.plan) { box.append(el("div", { class: "banner error" }, r.text || `strata launch --plan ended with exit code ${r.exit_code}.`)); return; }
+  if (!r.plan) { box.append(el("div", { class: "banner error" }, r.text || `Strata error: strata launch --plan ended with exit code ${r.exit_code}.`)); return; }
   if (r.plan.ok === false && r.plan.error) { box.append(el("div", { class: "banner error" }, r.plan.error.message || JSON.stringify(r.plan.error))); return; }
   const p = r.plan.plan || {};
   const warnings = p.warnings || [];
@@ -966,7 +982,7 @@ function settingsForm(body, name, entry) {
     } else {
       setModel("", "");
       folderNote.replaceChildren(badge("not recognised", "bad"), el("span", { class: "hint" },
-        answer.failed ? `Could not ask Strata: ${answer.failed}` : `Strata: ${answer.message || "no answer."}`));
+        answer.failed ? answer.failed : answer.message || "Strata error: no answer."));
     }
     if (!entry && (!nameInput.value || nameInput.value === autoName)) {
       const row = catalogRow({ model: modelInput.value, family: familyInput.value });
@@ -993,8 +1009,7 @@ function settingsForm(body, name, entry) {
     const kind = nativeKind(row);
     const own = isOwnPath(row) || Boolean(kind);
     const single = own && !kind;
-    const gguf = nativeGguf(row);
-    const key = `${own}|${kind}|${single}|${gguf}`;
+    const key = `${own}|${kind}|${single}`;
     if (key === ownKey) return;
     ownKey = key; ownMode = own; native = kind; oneCard = single;
     // KV format: the family's own list (kvChoices); a value it does not have becomes its default.
@@ -1020,15 +1035,15 @@ function settingsForm(body, name, entry) {
     for (const o of f.vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = Boolean(kind);
     if (kind && (f.vision.value === "gpu" || f.vision.value === "cpu")) f.vision.value = "on";
     visionExplain.textContent = kind ? "on downloads the picture reader file with the model" : "";
-    // The drafter (DFly2 for Hy4-Flash, DSpark for Inkling-2-Mini): in the .strata model file, or a file that comes
-    // with Inkling-2-Mini's GGUF builds. Strata's default (on for Hy4-Flash, measured for Inkling-2-Mini), or off.
+    // The drafter (DFly2 for Hy4-Flash in its model file, DFlash 2 for Inkling-2-Mini in a file of its own beside every
+    // build). Strata's default (on for Hy4-Flash, measured for Inkling-2-Mini), or off.
     mtpLabel.textContent = kind ? "Drafter" : "Draft layer (MTP)";
     // Inkling: plain "Strata's choice" (the longer text does not fit the field); the note below says it is measured.
     const mtpText = { "": kind === "hy4" ? NATIVE_DRAFTER_DEFAULT.hy4 : "Strata's choice", on: "on", off: kind ? "off" : "off (saves about 1 GB VRAM, slower)" };
     for (const o of f.mtp.options) { o.textContent = mtpText[o.value]; if (o.value === "on") o.hidden = o.disabled = Boolean(kind); }
     if (kind && f.mtp.value === "on") f.mtp.value = "";
     mtpExplain.textContent = !kind ? "" : kind === "hy4" ? "DFly2, built into the model file"
-      : (gguf ? "DSpark, a file Strata downloads with this build" : "DSpark, built into the model file")
+      : "DFlash 2, a file Strata downloads with the model (dflash2.safetensors; without it the model runs without a drafter)"
         + " · on only when it is faster on this card (measured once, the first start takes a few minutes longer); off when the layers are split over several NVIDIA cards";
     const top = maxParallel();
     f.parallel.max = top;
@@ -1056,8 +1071,22 @@ function settingsForm(body, name, entry) {
       ...locationInfo(row));
   }
 
+  // Strata 0.2.23: a version it no longer offers is listed only while installed (offered false); it keeps running but
+  // cannot be downloaded again. "update" marks an installed file older than the one Strata has now (Inkling-2-Mini:
+  // the 0.2.22 SQ-20 or picture reader, inkling_family.has_newer_file), also on a version no longer offered.
+  const OLD_VERSION_TEXT = "Strata Supervisor info: Strata no longer offers this version. The files on disk keep working, but they cannot be downloaded again.";
+  const UPDATE_TEXT = "Strata Supervisor info: Strata has a newer file for this version (the model file or the picture reader). The file on disk keeps working. Get the newer one on the Models page.";
+  function lifecycleBadges(row) {
+    // "update available" leads to the Models page, where the old file has the update button (DESIGN.md, section 1)
+    const toModels = (e) => { e.stopPropagation(); go("#/models"); };
+    return [row.offered === false ? badge("no longer offered", "warn") : null,
+      row.update ? el("a", { href: "#/models", title: UPDATE_TEXT, onclick: toModels }, badge("update available", "acc")) : null];
+  }
+
   function locationInfo(row) {
-    if (row.installed) return [badge("on disk", "ok"), el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR))];
+    if (row.installed) return [badge("on disk", "ok"), ...lifecycleBadges(row).filter(Boolean),
+      el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR),
+        row.offered === false ? ". " + OLD_VERSION_TEXT : "", row.update ? (row.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
     const gb = typeof row.download_gb === "number" ? `${row.download_gb.toFixed(1)} GB` : "size unknown";
     return [badge("download", "acc"), el("span", { class: "hint" }, `downloaded at the first load, ${gb}`)];
   }
@@ -1073,13 +1102,15 @@ function settingsForm(body, name, entry) {
     picker.replaceChildren(...[legend].filter(Boolean), ...catalogGroups().flatMap((g) => [
       el("div", { class: "group" }, g.title),
       ...g.rows.map((row) => [row, fitOf({ ...settings, model: row.model, family: row.family || "" })]).map(([row, fit]) => el("div", {
-          class: "item" + (row === current ? " on" : "") + (fit ? " fit-" + fit.level : ""), title: fit ? fit.text : null, onclick: () => pick(row) },
+          class: "item" + (row === current ? " on" : "") + (fit ? " fit-" + fit.level : ""), onclick: () => pick(row),
+          title: [fit ? fit.text : "", row.offered === false ? OLD_VERSION_TEXT : "", row.update ? UPDATE_TEXT : ""].filter(Boolean).join("\n") || null },
         el("div", { class: "grow" }, el("div", {}, el("b", {}, versionLabel(row)), " ", el("span", { class: "mono muted small" }, `${row.family} ${row.model}`)),
           row.about ? el("div", { class: "about" }, row.about) : null),
         row.experimental ? badge("experimental", "warn") : null,
         row.images ? badge("pictures") : null,
         typeof row.download_gb === "number" ? badge(`${row.download_gb.toFixed(1)} GB`, "plain") : null,
         row.installed ? badge("on disk", "ok") : null,
+        ...lifecycleBadges(row),
         fit ? badge(fit.label, fitBadge[fit.level]) : null)),
     ]));
     renderChosen();
@@ -1465,10 +1496,28 @@ function modelFilesPage() {
   $("view").replaceChildren(box);
   let data = null;
   let error = null;
+  let wasRunning = false;
 
   async function load() {
     try { data = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
     render();
+    // While Strata's setup downloads a newer file, read the page again every 2 s; when it ends, the model list too.
+    const running = Boolean(data && data.update_run && data.update_run.running);
+    if (running) setTimeout(() => { if (view === self) load(); }, 2000);
+    else if (wasRunning) await refreshModels();
+    wasRunning = running;
+  }
+
+  // "Strata info: text" as two lines: who says it, bold, then the text (core/messages.py prefixes).
+  function taggedBlock(text) {
+    const m = /^(Strata(?: Supervisor)? (?:info|error):)\s*(.*)$/s.exec(text || "");
+    return m ? el("div", {}, el("b", {}, m[1]), el("div", {}, m[2])) : el("div", {}, text);
+  }
+
+  async function update(entry) {
+    const u = entry.update;
+    if (!confirm(`${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer file; ${entry.name} stays until you delete it.`)) return;
+    try { await api("/api/model-files/update", { path: entry.path }); await load(); } catch (e) { alert(e.message); }
   }
 
   async function remove(entry, list) {
@@ -1492,10 +1541,24 @@ function modelFilesPage() {
     if (nativeKind(row) && Array.isArray(row.files)) {
       // One folder per family, listed file by file ("hy4-flash/Hy4-Flash-SQ-64.strata"); Hy4-Flash's Engram file is shared.
       const [folder, file] = entry.name.split("/");
-      return folder && file && folder.toLowerCase() === String(row.folder || "").toLowerCase()
-        && row.files.some((x) => x.name === file && (cfg.vision !== "off" || !/vision/i.test(x.name)));
+      if (!folder || !file || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
+      const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
+      if (row.files.some((x) => x.name === file && wanted(x.name))) return true;
+      // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20): Strata still runs it, but only
+      // while the file of the current name is not there (inkling_family.VISION_FILES, model_file_in).
+      if (!(row.old_files || []).includes(file) || !wanted(file)) return false;
+      const onDisk = new Set((data ? data.strata : []).map((e) => e.name));
+      const sameRole = (name) => /vision/i.test(name) === /vision/i.test(file) && !/^dflash2\./.test(name);
+      return !row.files.some((x) => sameRole(x.name) && onDisk.has(`${folder}/${x.name}`));
     }
     return String(row.folder || "").toLowerCase() === entry.name.toLowerCase();
+  }
+
+  // Drafter files Strata no longer uses (Inkling-2-Mini 0.2.23: DSpark and mtp.safetensors gave way to DFlash 2).
+  function retiredFile(entry) {
+    const [folder, file] = entry.name.split("/");
+    return Boolean(file) && (models ? models.catalog.rows : []).some((r) =>
+      String(r.folder || "").toLowerCase() === folder.toLowerCase() && (r.retired_files || []).includes(file));
   }
 
   function rows(entries, list, emptyText) {
@@ -1505,15 +1568,24 @@ function modelFilesPage() {
     return entries.map((e) => {
       const used = (models ? models.configs : []).filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
       const blocked = busy ? "Unload the model first." : readOnly ? `${data.own_dir} is mounted read-only.` : "";
+      const updateBlocked = data.update_run && data.update_run.running ? "Strata's setup is updating model files." : "";
+      const updatingThis = Boolean(updateBlocked) && data.update_run.label === e.name;
       return el("div", { class: "row", style: "cursor:default" },
         el("div", { class: "grow" },
           el("div", { class: "title mono" }, e.name),
-          el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : "")),
+          el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
+          // A file an older Strata wrote that a build still uses: Strata's own words, then what the button does.
+          e.update ? el("div", { class: "info-box" }, ...[e.update.strata, e.update.supervisor].map(taggedBlock)) : null),
         used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+        !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
         e.hard_linked ? badge("hard-linked", "warn") : null,
         e.kind === "link" ? badge("link", "warn") : null,
         badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
-        el("button", { class: "icon danger", title: blocked || "Delete", disabled: Boolean(blocked), onclick: () => remove(e, list) }, icon("trash")));
+        e.update && updatingThis ? el("button", { class: "icon ok updating", title: "Updating: Strata's setup is downloading the newer file", disabled: true },
+          el("span", { class: "spin" }, icon("busy")))
+        : e.update ? el("button", { class: "icon ok", title: blocked || updateBlocked || "Update: download the newer file",
+          disabled: Boolean(blocked || updateBlocked), onclick: () => update(e) }, icon("download")) : null,
+        el("button", { class: "icon danger", title: blocked || updateBlocked || "Delete", disabled: Boolean(blocked || updateBlocked), onclick: () => remove(e, list) }, icon("trash")));
     });
   }
 
@@ -1526,8 +1598,9 @@ function modelFilesPage() {
         el("div", { class: "rows" }, ...rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models."))));
   }
 
+  const self = { update: render };
   load();
-  return { update: render };
+  return self;
 }
 
 // ---- page: logs
@@ -1536,21 +1609,24 @@ function logsPage() {
   setCrumb({ text: "Logs" });
   const switcher = el("div");
   const engineNote = el("span", { class: "hint" });
+  const launchNote = el("span", { class: "hint" });
   const panels = {
-    supervisor: logPanel("Supervisor", null),
-    launch: logPanel("Launch output", el("span", { class: "hint" }, "last launch")),
+    supervisor: logPanel("Container log", el("span", { class: "hint" }, "the same as docker logs")),
+    launch: logPanel("Launch output", launchNote),
     engine: logPanel("Engine log", engineNote),
   };
   const grid = el("div", { class: "logs" });
   $("view").replaceChildren(el("div", { class: "stack" }, switcher, grid));
-  logSwitcher(switcher, grid, [["both", "Launch & Engine"], ["launch", "Launch"], ["engine", "Engine"], ["supervisor", "Supervisor"]], panels, "both");
+  logSwitcher(switcher, grid, [["both", "Launch & Engine"], ["launch", "Launch"], ["engine", "Engine"], ["supervisor", "Container log"]], panels, "both");
   async function poll() {
     try {
       const r = await api("/api/logs");
       setPre(panels.supervisor.pre, r.supervisor, "Nothing yet.");
-      setPre(panels.launch.pre, r.launch, "No launch since the container started.");
+      setPre(panels.launch.pre, r.launch, "No launch or update since the container started.");
       setPre(panels.engine.pre, r.engine, r.model ? "No engine log yet." : "No model is loaded. Each model's last engine log is on its own page.");
       engineNote.textContent = r.model ? r.model : "";
+      // the last output of Strata: a launch, or its setup for a newer file (update button on the Models page)
+      launchNote.textContent = r.launch_label ? `last: ${r.launch_label}` : "";
     } catch (e) { setPre(panels.supervisor.pre, [], e.message); }
   }
   poll();

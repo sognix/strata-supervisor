@@ -203,3 +203,10 @@ dialog.changelog::backdrop { background: rgba(0, 0, 0, .45); }
 .cl-entry li { margin: 3px 0; }
 .versions a { color: inherit; text-decoration: underline dotted; }
 .versions a:hover { color: var(--accent); }
+/* Models page: Strata's setup for a newer file (DESIGN.md, section 1) */
+.info-box { margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); font-size: 12.5px; display: grid; gap: 10px; }
+.spin { display: inline-flex; animation: spin 1s linear infinite; }
+button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }

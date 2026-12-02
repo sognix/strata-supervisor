@@ -2,13 +2,14 @@
 """Fake `strata` CLI for local tests without a GPU (IMPLEMENTATION.md, section 11).
 
 Covers only what the supervisor calls: launch (also --plan with only --model-path), launch --stop, launch --show-key,
-runtime status.
+runtime status; also stands in for setup.py (`--no-start`, Strata's setup for a newer model file).
 State lives in $FAKE_STRATA_STATE (one file per profile). Every call is appended to calls.log there,
 together with whether STRATA_LAUNCH_KEY was set, so tests can check that the key never is an argument.
 
 Knobs (environment):
   FAKE_LAUNCH_SECONDS   how long a launch "downloads and loads" (default 0.3)
-  FAKE_LAUNCH_RESULT    ready | failed (default ready); failed exits 0 like `"serving": false`
+  FAKE_LAUNCH_RESULT    ready | failed | refused (default ready); failed exits 0 like `"serving": false`; refused
+                        stops before anything starts with a "strata: …" line and exit code 2, like an unknown --model
   FAKE_IGNORE_SIGNALS   1: the launch ignores SIGINT and SIGTERM
   FAKE_STOP_SECONDS     how long `launch --stop` takes (default 0)
   FAKE_STOP_FAILS       1: `launch --stop` leaves the state as it is, and still exits 0
@@ -91,6 +92,9 @@ def launch(args: list[str]) -> int:
         say("fake-key-0123456789abcdef")
         return 0
     profile = "launch-" + arg_after(args, "--save-preset")
+    if os.environ.get("FAKE_LAUNCH_RESULT") == "refused":
+        say("strata: There is no model called 'UD-IQ1_S'. Did you mean 'UD-IQ1_M'?")
+        return 2
     if os.environ.get("FAKE_IGNORE_SIGNALS") == "1":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -129,6 +133,13 @@ def main() -> int:
         log.write(json.dumps({"args": args, "key_env": "STRATA_LAUNCH_KEY" in os.environ}) + "\n")
     if args[:1] == ["launch"]:
         return launch(args)
+    if "--no-start" in args:   # started as Strata's setup.py (Launcher.install): FAKE_INSTALL_RESULT ok | failed
+        say("Downloading Inkling-2-Mini-Vision-v2.strata ...")
+        if os.environ.get("FAKE_INSTALL_RESULT") == "failed":
+            say("\n  [X]  The download did not check out.")
+            return 1
+        say("Setup finished.")
+        return 0
     if args[:2] == ["runtime", "status"]:
         return runtime(args)
     if args[:2] == ["components", "engine"]:

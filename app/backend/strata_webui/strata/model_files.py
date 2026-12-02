@@ -5,8 +5,9 @@ picture reader's mmproj), its prepared data for a version in /data/Strata-data/p
 (strata_control/models_move.py: "models/<tag>", "packs/<tag>"). Deleting a Strata model removes both; the shared
 draft layer (mtp) stays. Families with an engine program of their own (Hy4-Flash, Inkling-2-Mini, Strata 0.2.18 and
 later) keep every build in one folder, models/<family>, and builds share files there (Hy4-Flash's Engram file, the
-picture reader, Inkling-2-Mini's drafter mtp.safetensors for its GGUF builds, Strata 0.2.21), so such a folder is listed file by
-file: one build can go while the others and the shared files stay.
+picture reader, Inkling-2-Mini's drafter dflash2.safetensors, Strata 0.2.23), so such a folder is listed file by file: one build
+can go while the others and the shared files stay. Files an older Strata wrote stay there (Inkling-2-Mini's 0.2.22 picture
+reader and SQ-20, still used; its old drafters mtp.safetensors and the DSpark GGUF, no longer used); the Models page tells them apart.
 Own GGUF files are the folders in /models. Strata has no delete command, so this module deletes, but only an entry
 it listed itself, never a path from outside, and never while a model runs.
 """
@@ -18,6 +19,13 @@ import shutil
 from pathlib import Path
 
 from .model_config import NATIVE_FAMILIES
+
+
+# What Strata's own model list says next to a build that has a newer file (strata_cli/launch/screens.py, Strata 0.2.24;
+# `update_available`, inkling_family.has_newer_file). Strata has it only in its terminal screens, so it is copied here;
+# check it after every Strata update (IMPLEMENTATION.md, section 15).
+STRATA_UPDATE_TEXT = "A newer file of this model is available (re-run setup for it); the one you have keeps working and is not deleted."
+SUPERVISOR_UPDATE_TEXT = "Update will re-run the setup for it."
 
 
 class FileError(ValueError):

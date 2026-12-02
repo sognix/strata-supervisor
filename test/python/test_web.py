@@ -268,7 +268,7 @@ class WebTest(unittest.TestCase):
         status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "orca")})
         self.assertEqual((status, body["ok"], body["family"], body["model"]), (200, True, "unsloth", "UD-IQ3_XXS"))
         status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "unknown")})
-        self.assertEqual((body["ok"], body["code"], body["message"]), (False, 5, "These files cannot be used as they are."))
+        self.assertEqual((body["ok"], body["code"], body["message"]), (False, 5, "Strata error: These files cannot be used as they are."))
         status, body = self.call("POST", "/api/own-models/identify", {"path": str(models / "garbage")})
         self.assertFalse(body["ok"])
         self.assertIn("could not check", body["message"])

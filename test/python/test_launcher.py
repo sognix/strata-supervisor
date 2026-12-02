@@ -42,7 +42,8 @@ class LauncherTestBase(unittest.TestCase):
         env = {**self.env, **knobs}
         os.environ.update({k: v for k, v in env.items() if k.startswith("FAKE_")})  # for status/stop calls
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in env if k.startswith("FAKE_")])
-        return launcher.Launcher(FAKE, port=8080, data_dir=self.root / "Strata-data", api_key=api_key, env=env)
+        return launcher.Launcher(FAKE, port=8080, data_dir=self.root / "Strata-data", api_key=api_key, env=env,
+                                 python_bin=Path(sys.executable), setup_py=FAKE)
 
     def wait_launch_done(self, ctl: launcher.Launcher, timeout: float = 10) -> None:
         deadline = time.monotonic() + timeout
@@ -102,6 +103,60 @@ class LauncherTest(LauncherTestBase):
         with self.assertRaisesRegex(launcher.LaunchError, "m1 is failed"):
             ctl.start("m2", [])
         self.assertTrue(ctl.unload().unloaded)
+
+    def test_refused_launch_keeps_stratas_message(self) -> None:
+        ctl = self.make(FAKE_LAUNCH_RESULT="refused")
+        ctl.start("m1", [])
+        self.wait_launch_done(ctl)
+        self.assertEqual(ctl.launch_error("m1"), "There is no model called 'UD-IQ1_S'. Did you mean 'UD-IQ1_M'?")
+        self.assertIsNone(ctl.launch_error("m2"))
+
+    def test_successful_or_cancelled_launch_has_no_error(self) -> None:
+        ctl = self.make()
+        ctl.start("m1", [])
+        self.wait_launch_done(ctl)
+        self.assertIsNone(ctl.launch_error("m1"))
+        ctl.unload()
+        slow = self.make(FAKE_LAUNCH_SECONDS="5")
+        slow.start("m2", [])
+        time.sleep(0.3)
+        slow.unload()   # cancels with SIGINT: exit 130, but no error
+        self.assertIsNone(slow.launch_error("m2"))
+
+    def test_install_runs_stratas_setup_for_one_build(self) -> None:
+        ctl = self.make()
+        ctl.install("inkling-2-mini/Inkling-2-Mini-Vision.strata", "inkling-2-mini", "UD-IQ1_S", True)
+        deadline = time.monotonic() + 10
+        while ctl.install_running() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        state = ctl.install_state()
+        self.assertFalse(state["running"])
+        self.assertEqual(state["exit_code"], 0)
+        self.assertIsNone(state["error"])
+        self.assertIn("Setup finished.", state["lines"])
+        call = next(c for c in self.calls() if "--no-start" in c["args"])
+        self.assertEqual(call["args"][:8], ["--yes", "--no-start", "--family", "inkling-2-mini", "--model", "UD-IQ1_S", "--vision", "yes"])
+        self.assertEqual(call["args"][8:], ["--data-dir", str(self.root / "Strata-data")])
+        self.assertFalse(call["key_env"])
+
+    def test_install_failure_and_refusals(self) -> None:
+        ctl = self.make(FAKE_INSTALL_RESULT="failed")
+        ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+        with self.assertRaisesRegex(launcher.LaunchError, "already"):
+            ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+        while ctl.install_running():
+            time.sleep(0.02)
+        time.sleep(0.3)
+        self.assertEqual(ctl.install_state()["error"], "The download did not check out.")
+        ctl.start("m1", [])
+        with self.assertRaisesRegex(launcher.LaunchError, "Unload it first"):
+            ctl.install("x/a", "inkling-2-mini", "SQ-20", False)
+
+    def test_failure_message(self) -> None:
+        self.assertEqual(launcher.failure_message(["x", "strata: first", "y", "strata: The engine stopped."], 6), "The engine stopped.")
+        self.assertIn("exit code 3", launcher.failure_message(["no line of Strata's"], 3))
+        self.assertEqual(launcher.failure_message(["  [X]  No space left."], 1, "Strata's setup"), "No space left.")
 
     def test_stop_that_does_nothing_is_detected(self) -> None:
         ctl = self.make(FAKE_STOP_FAILS="1")
