@@ -181,13 +181,14 @@ Strata runs these two models on engine programs of their own, with their own mod
 also comes as GGUF builds since Strata 0.2.20).
 The form adapts when you pick one:
 
-- **KV format:** Hy4-Flash has none. Inkling-2-Mini: Strata's default, `fp16` or `fp8`; on NVIDIA also `k8v8` and
-  `k8v4`.
+- **KV format:** Hy4-Flash has none. Inkling-2-Mini: Strata's default (`fp8` on NVIDIA, `fp16` elsewhere), `fp16` or
+  `fp8`; on NVIDIA also `k8v8` and `k8v4`.
 - **No RAM modes, no VRAM reserve.** The engine places the experts itself: on the card, in RAM, and
   what does not fit is read from the SSD while the model answers (much slower). The model page shows where Strata
   places them on your computer, and the fit marker says "SSD reads" when a lot comes from the SSD.
-- **Pictures** are on or off. **Drafter**: Strata's choice by default, or off. It is built into the `.strata` model
-  file; Inkling-2-Mini's GGUF builds get it as an extra file (`mtp.safetensors`, 0.64 GB). Hy4-Flash always uses it.
+- **Pictures** are on or off. **Drafter**: Strata's choice by default, or off. Hy4-Flash's is built into the model
+  file and always used. Inkling-2-Mini's is DFlash 2, an extra file Strata downloads with the model
+  (`dflash2.safetensors`, about 0.55 GB); without that file the model runs without a drafter.
   For Inkling-2-Mini Strata measures at the first start whether the drafter makes answers faster on your card and
   keeps it only then; that first start takes a few minutes longer. When the model is split over several NVIDIA cards,
   Inkling-2-Mini runs without the drafter.
@@ -198,12 +199,22 @@ The form adapts when you pick one:
   also needs the 68 GB Engram file, which the engine reads from the SSD all the time (it needs a fast SSD). It runs
   answers one request at a time. SQ-64 is meant for 64 GB of RAM; with less, most of it comes from
   the SSD.
-- **Inkling-2-Mini** (`SQ-10`, `SQ-15`, `SQ-20`, 10 to 19 GB) fits on one 24 GB card. The GGUF builds by Unsloth
-  (`UD-IQ1_S` to `UD-Q8_K_XL`, about 8 to 23 GB) are the same model in GGUF form. Up to 64 parallel requests.
+- **Inkling-2-Mini** (`SQ-10`, `SQ-15`, `SQ-20`, 10 to 19 GB) fits on one 24 GB card. Two GGUF builds are the same
+  model in GGUF form: `GSQ-RCO-IQ3_S` (11.4 GB) and Unsloth's `UD-Q4_K_XL` (17.6 GB). Up to 64 parallel requests.
+  Since Strata 0.2.23 the other Unsloth builds (`UD-IQ1_S` to `UD-Q8_K_XL`) are no longer offered: one that is
+  already downloaded keeps working and shows "no longer offered" in the model list, but it cannot be downloaded
+  again. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
+  available": Strata has a newer file, the old one keeps working. Click it: on the Models page the old file has a
+  green download arrow. It runs Strata's setup for that model again, which downloads the newer file (and the
+  DFlash 2 drafter if it is missing); the old file stays until you delete it. Messages from Strata start with
+  "Strata info:" or "Strata error:", messages of this web UI with "Strata Supervisor info:" or "Strata Supervisor error:".
 - All builds of one model are in one folder (`/data/Strata-data/models/hy4-flash` or `.../inkling-2-mini`). The
   Models page lists its files one by one, so you can delete one build. Some files are shared by all builds:
-  Hy4-Flash's Engram file, the picture reader (`…-Vision.strata`) and Inkling-2-Mini's drafter (`mtp.safetensors`). Delete them
-  only when you remove the last build that uses them.
+  Hy4-Flash's Engram file, the picture reader (`…-Vision.strata`, for Inkling-2-Mini `…-Vision-v2.strata`) and
+  Inkling-2-Mini's drafter (`dflash2.safetensors`). Delete them only when you remove the last build that uses them.
+  Files from older Strata versions: Inkling-2-Mini's old picture reader (`Inkling-2-Mini-Vision.strata`) is still
+  used while the new one is not there. The old drafters (`mtp.safetensors`, `dspark-Inkling-2-Mini-Q8_0.gguf`) are
+  marked "old drafter, not used since Strata 0.2.23" and can be deleted.
 
 ## 7. Loading, unloading, switching
 
@@ -263,8 +274,10 @@ Good to know:
 
 - **A config's Logs tab:** the output of its last load in this container run, and its engine log. The engine
   log is kept on disk, so it is shown even when the model is not loaded ("from the last run").
-- **Logs page:** the last load and the engine log of the loaded model side by side, plus the web UI's own log
-  ("Supervisor").
+- **Logs page:** Strata's last output ("Launch": a load, or Strata's setup when a newer model file is downloaded)
+  and the engine log of the loaded model side by side, plus the "Container log": the web UI's own log, the same as
+  `docker logs` or the container's log in Unraid, with every message tagged "Strata error/info:" or
+  "Strata Supervisor error/info:".
 - The API key is hidden in all logs.
 
 ## 10. Editing configs by hand

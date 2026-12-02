@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..core import commands, logbuf
+from ..core.messages import maybe, strata_error, strata_info, supervisor_error, supervisor_info
 from ..core.ownership import Owner
 from ..host import memory
 from ..host.gpus import GpuSource
@@ -86,6 +87,7 @@ class AppState:
         self._trained_cache = commands.Cached(
             lambda: own_models.strata_contexts(self.strata_models_dir) if self.strata_models_dir else {}, 60)
         self._own_cache = commands.Cached(lambda: own_models.scan(self.models_root, self.strata_models_dir), 10)
+        self._catalog_after_install: float | None = None
         self._catalog_cache = commands.Cached(lambda: catalog.model_catalog(self.python_bin, self.strata_bin, self.runner), 600)
 
     # ---- read
@@ -95,10 +97,12 @@ class AppState:
         state: dict = {"active": active, "launch_running": self.launcher.launch_running(), "busy": self.launcher.busy}
         if active:
             status = self.launcher.status(active)
-            state.update(state=status.state, error=status.error,
+            # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py)
+            state.update(state=status.state, error=maybe(strata_error, status.error, "model-state"),
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
+            state["launch_error"] = maybe(strata_error, self.launcher.launch_error(active), "launch")
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         return state
 
@@ -148,7 +152,7 @@ class AppState:
     def status(self) -> dict:
         r = self.report
         gpu_state = self._gpu_cache.get()
-        gpus, gpu_error = gpu_state["gpus"], gpu_state["gpu_error"]
+        gpus, gpu_error = gpu_state["gpus"], maybe(supervisor_error, gpu_state["gpu_error"], "gpu-query")
         model = dict(self._status_cache.get())
         model["busy"] = self.launcher.busy
         model["launch_running"] = self.launcher.launch_running()
@@ -157,7 +161,9 @@ class AppState:
                        "can_load": r.can_load, "memory_limit_bytes": r.memory_limit_bytes},
             "model": model,
             "unload": {"result": self.unload_result, "error": self.unload_error},
-            "placeholder": {"held": self.placeholder.held, "error": self.placeholder.error, "port": r.port},
+            "update_run": self._update_run(),
+            "placeholder": {"held": self.placeholder.held, "error": maybe(supervisor_error, self.placeholder.error, "placeholder"),
+                            "port": r.port},
             "gpus": gpus, "gpu_error": gpu_error,
             "memory": memory.read_meminfo(self.meminfo),
             "limits": memory.memory_limits(self.cgroup_dir, self.meminfo),
@@ -173,8 +179,10 @@ class AppState:
                 cfg = self.store.load(name)
                 configs.append({"name": name, "config": cfg.to_dict(), "error": None})
             except mc.ConfigError as exc:
-                configs.append({"name": name, "config": None, "error": str(exc)})
+                configs.append({"name": name, "config": None, "error": supervisor_error(exc, key=f"config-{name}")})
         catalog = self._catalog_cache.get()
+        if catalog.get("error"):   # the probe could not read Strata's list (catalog.py)
+            catalog = {**catalog, "error": strata_error(catalog["error"], key="catalog")}
         trained = self._trained_cache.get()
         if trained and catalog.get("rows"):
             # The truth for a downloaded model is its file's header; the catalog's figure stays for the others.
@@ -186,8 +194,66 @@ class AppState:
     def model_files(self) -> dict:
         """The Models page: Strata's downloads and the own GGUF folders with their sizes."""
         if self.strata_models_dir is None:
-            return {"strata": [], "own": [], "error": "The data folder is not known."}
-        return model_files.listing(self.strata_models_dir.parent, self.models_root)
+            return {"strata": [], "own": [], "error": supervisor_error("The data folder is not known.", key="model-files")}
+        found = model_files.listing(self.strata_models_dir.parent, self.models_root)
+        run = self._update_run()
+        if run["label"] and not run["running"] and self._catalog_after_install != run["started"]:
+            # the setup changed what is installed and which files are old: read Strata's list again
+            self._catalog_after_install = run["started"]
+            self._catalog_cache.get(fresh=True)
+        self._mark_updates(found["strata"])
+        found["update_run"] = run
+        return found
+
+    def _update_run(self) -> dict:
+        """The last run of Strata's setup for a newer file: which entry, whether it runs, and how it ended. Its
+        output is not shown on the page (user, 2026-12-02); Strata's [X] line is the error, logged once."""
+        run = self.launcher.install_state()
+        out = {k: run[k] for k in ("label", "started", "running", "exit_code")}
+        out["error"] = maybe(strata_error, run["error"], "install")
+        if run["label"] and not run["running"] and run["exit_code"] == 0:
+            supervisor_info(f"Strata's setup finished: the newer file for {run['label']} is downloaded.", key=f"install-done-{run['started']}")
+        return out
+
+    def _mark_updates(self, entries: list[dict]) -> None:
+        """Mark the files an older Strata wrote that an installed build still uses although Strata has a newer one
+        (catalog row `update`, its `old_files`; Inkling-2-Mini's 0.2.22 SQ-20 and picture reader). Such an entry gets
+        `update` with the build to run Strata's setup for, and Strata's and our text about it."""
+        rows = [r for r in (self._catalog_cache.get().get("rows") or []) if r.get("update") and r.get("installed")]
+        on_disk = {e["name"] for e in entries}
+
+        def same_role(name: str, file: str) -> bool:
+            return ("vision" in name.lower()) == ("vision" in file.lower()) and not name.startswith("dflash2.")
+
+        for entry in entries:
+            folder, _, file = entry["name"].partition("/")
+            if not file:
+                continue
+            for row in rows:
+                if str(row.get("folder") or "").lower() != folder.lower() or file not in (row.get("old_files") or []):
+                    continue
+                current = [f["name"] for f in row.get("files") or [] if isinstance(f, dict) and same_role(f["name"], file)]
+                if any(f"{folder}/{name}" in on_disk for name in current):
+                    continue   # the newer file is there already; Strata uses it, the old one is unused
+                entry["update"] = {
+                    "family": row["family"], "model": row["model"], "vision": "vision" in file.lower(),
+                    "strata": strata_info(model_files.STRATA_UPDATE_TEXT, key=f"update-{entry['name']}"),
+                    "supervisor": supervisor_info(model_files.SUPERVISOR_UPDATE_TEXT, key=f"update-run-{entry['name']}")}
+                break
+
+    def update_model_file(self, body: dict) -> dict:
+        """Run Strata's setup again for the build that uses this old file, so Strata downloads the newer one."""
+        path = body.get("path")
+        found = self.model_files()
+        entry = next((e for e in found.get("strata", []) if e["path"] == path), None)
+        if entry is None or not entry.get("update"):
+            raise mc.ConfigError("This entry has no newer file (any more). Reload the page.")
+        up = entry["update"]
+        folder = entry["name"].partition("/")[0]
+        vision = up["vision"] or any(e["name"].startswith(folder + "/") and "vision" in e["name"].lower() for e in found["strata"])
+        self.launcher.install(entry["name"], up["family"], up["model"], vision)
+        supervisor_info(f"Running Strata's setup for {up['family']} {up['model']} to get the newer file of {entry['name']}.")
+        return {"updating": entry["name"]}
 
     def delete_model_file(self, body: dict) -> dict:
         """Delete one entry of the Models page. Refused while a model is loaded, loading or unloading."""
@@ -195,6 +261,8 @@ class AppState:
             raise mc.ConfigError("The data folder is not known.")
         if self.launcher.active or self.launcher.busy or self.launcher.launch_running():
             raise LaunchError("A model is loaded or loading. Unload it first, so no file in use is deleted.")
+        if self.launcher.install_running():
+            raise LaunchError("Strata's setup is updating model files. Wait until it has finished.")
         path = body.get("path")
         if not isinstance(path, str) or not path:
             raise mc.ConfigError("Say which entry to delete.")
@@ -208,7 +276,10 @@ class AppState:
 
     def own_models(self) -> dict:
         """The folders under /models for the form's GGUF list. Read again at most every 10 s."""
-        return self._own_cache.get()
+        found = self._own_cache.get()
+        if found.get("error"):   # /models itself cannot be read; a folder's own reason stays a plain hint
+            return {**found, "error": supervisor_error(found["error"], key="own-models")}
+        return found
 
     def identify_own_model(self, body: dict) -> dict:
         """Ask Strata which model the files in one /models folder are (own_models.identify).
@@ -226,6 +297,8 @@ class AppState:
             if kept and kept[0] == key:
                 return kept[1]
             answer = own_models.identify(self.strata_bin, folder, self.runner)
+            if not answer["ok"] and answer.get("message"):   # Strata's refusal, or why Strata gave no answer
+                answer = {**answer, "message": strata_error(answer["message"])}
             if answer["ok"] or answer["code"] not in (-1, None):   # a timeout or a crash is asked again
                 self._identified[path] = (key, answer)
             return answer
@@ -243,8 +316,9 @@ class AppState:
         """The Logs page: supervisor lines, the last launch and the engine log of the active model."""
         active = self.launcher.active
         engine = logbuf.tail(self.engine_log_dir / f"{active}.engine.log") if active else []
+        # "launch": the last output of Strata, a model's launch or its setup for a newer file (Models page)
         return {"supervisor": self._redact(logbuf.lines()[-400:]), "launch": self._redact(self.launcher.output()[-400:]),
-                "engine": self._redact(engine), "model": active}
+                "launch_label": self.launcher.output_label, "engine": self._redact(engine), "model": active}
 
     def model_logs(self, name: str) -> dict | None:
         """One model: its last launch output (this container run) and its engine log file, also when not loaded.
@@ -296,8 +370,12 @@ class AppState:
         code, stdout = self.launcher.plan(name, mc.to_flags(cfg))
         data = commands.first_json(stdout)
         if isinstance(data, dict):
+            err = data.get("error")
+            if data.get("ok") is False and isinstance(err, dict) and err.get("message"):   # Strata refused the plan
+                data = {**data, "error": {**err, "message": strata_error(err["message"])}}
             return {"exit_code": code, "plan": data}
-        return {"exit_code": code, "plan": None, "text": stdout.strip()[-4000:]}
+        return {"exit_code": code, "plan": None,
+                "text": strata_error(stdout.strip()[-4000:] or f"strata launch --plan ended with exit code {code}.")}
 
     def load(self, name: str) -> dict:
         if not self.report.can_load:
@@ -318,9 +396,12 @@ class AppState:
         def work() -> None:
             try:
                 result = self.launcher.unload()
-                self.unload_result = {"state": result.state, "error": result.error}
+                error = strata_error(result.error) if result.error else None
+                if not result.unloaded:
+                    strata_error(f"Unload did not finish: the model is {result.state}. A new model can be loaded only after it is stopped.")
+                self.unload_result = {"state": result.state, "error": error}
             except LaunchError as exc:
-                self.unload_error = str(exc)
+                self.unload_error = supervisor_error(exc)
             self._status_cache.get(fresh=True)
 
         threading.Thread(target=work, daemon=True).start()

@@ -42,7 +42,7 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual((status, body), (200, {"object": "list", "data": []}))
         status, body = request(self.port, "POST", "/v1/chat/completions", b'{"model": "x", "messages": []}')
         self.assertEqual(status, 503)
-        self.assertEqual(body["error"]["message"], "No model loaded in Strata.")
+        self.assertEqual(body["error"]["message"], "Strata Supervisor error: No model loaded in Strata.")
         status, _ = request(self.port, "GET", "/health")
         self.assertEqual(status, 503)
 

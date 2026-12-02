@@ -16,6 +16,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from ..core.messages import supervisor_error
+
 MESSAGE = "No model loaded in Strata."
 HOLD_RETRIES = 10
 HOLD_RETRY_DELAY_S = 0.5
@@ -45,7 +47,8 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "GET" and self.path.split("?", 1)[0].rstrip("/") == "/v1/models":
             self._send(200, {"object": "list", "data": []})
             return
-        self._send(503, {"error": {"message": MESSAGE, "type": "service_unavailable", "code": "no_model_loaded"}})
+        message = supervisor_error(MESSAGE, key="placeholder-reply")   # logged once, not for every request
+        self._send(503, {"error": {"message": message, "type": "service_unavailable", "code": "no_model_loaded"}})
 
     def _drain_body(self) -> None:
         """Read the request body so keep-alive stays in sync; close the connection when that is not possible.

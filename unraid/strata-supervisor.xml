@@ -22,7 +22,20 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.8&#xD;
+  <Changes>### v1.0.9&#xD;
+- Added a button to update model files when Strata has a newer version available, visible on the Models page.&#xD;
+- The top bar now shows an "updating" status and a cancel button when Strata is downloading newer model files.&#xD;
+- The Logs page now displays output from Strata's setup process when updating model files, labeled as "update of [model name]".&#xD;
+- The Logs page "Supervisor" tab is now labeled "Container log" to clarify it matches docker logs.&#xD;
+- Error messages from Strata and the Supervisor are now clearly tagged in the UI and logs to distinguish their source.&#xD;
+- The model picker now shows badges for versions that are no longer offered by Strata or have updates available.&#xD;
+- Retired drafter files (DSpark, mtp.safetensors) are now marked as "old drafter, not used since Strata 0.2.23" on the Models page.&#xD;
+- The KV format default for Inkling-2-Mini is now shown as "fp8 on NVIDIA, else fp16" in the settings form.&#xD;
+- The drafter description for Inkling-2-Mini now correctly identifies it as DFlash 2 instead of DSpark.&#xD;
+- Added support for the Ornith model family in the KV format options.&#xD;
+- Built on Strata 0.2.24.&#xD;
+&#xD;
+### v1.0.8&#xD;
 - When selecting a folder of custom GGUF files, the UI now asks Strata to identify the model and automatically fills in the family and version fields if recognized.&#xD;
 - If Strata cannot identify the model in the selected folder, the UI displays Strata's specific error message instead of guessing based on file headers.&#xD;
 - Fixed an issue where text selections in log views were lost during automatic updates.&#xD;

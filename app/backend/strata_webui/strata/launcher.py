@@ -65,6 +65,18 @@ def check_model_name(name: str) -> str:
     return name
 
 
+def failure_message(lines: list[str], exit_code: int, what: str = "strata launch") -> str:
+    """What Strata said when `strata launch` or its setup ended with an error: its last line that starts with
+    "strata:" (the CLI writes its refusals that way, e.g. "strata: There is no model called 'UD-IQ1_S'.") or "[X]"
+    (setup.py's fail()), without that mark. Without such a line, the exit code."""
+    for line in reversed(lines):
+        text = line.strip()
+        for mark in ("strata:", "[X]"):
+            if text.startswith(mark) if mark == "[X]" else text.lower().startswith(mark):
+                return text[len(mark):].strip()
+    return f"{what} ended with exit code {exit_code}; the log says more."
+
+
 def profile_of(name: str) -> str:
     return "launch-" + check_model_name(name)
 
@@ -125,6 +137,7 @@ class _Launch:
     process: subprocess.Popen
     started: float
     exit_code: int | None = None
+    error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
 
 
 class Launcher:
@@ -139,8 +152,15 @@ class Launcher:
         runner: Runner = run_command,
         clock: Callable[[], float] = time.monotonic,
         placeholder: PortHolder | None = None,
+        python_bin: Path | None = None,
+        setup_py: Path | None = None,
     ) -> None:
         self._strata = str(strata_bin)
+        # Strata's setup for install(): beside the Terminal's bin folder (/opt/strata/terminal/setup.py), run with the
+        # Terminal's own Python, the way `strata launch` runs it (strata_cli/launch/runner.py).
+        terminal = Path(strata_bin).parent.parent
+        self._setup_py = Path(setup_py) if setup_py else terminal / "setup.py"
+        self._python = Path(python_bin) if python_bin else terminal / "python" / "bin" / "python3"
         self._port = port
         self._data_dir = data_dir
         self._api_key = api_key or None
@@ -149,8 +169,11 @@ class Launcher:
         self._clock = clock
         self._lock = threading.Lock()
         self._launch: _Launch | None = None
+        self._install: _Launch | None = None   # `strata install` for a model's newer files (install())
+        self._install_output: deque[str] = deque(maxlen=OUTPUT_LINES)
         self._active: str | None = None
-        self._output: deque[str] = deque(maxlen=OUTPUT_LINES)  # the last launch's output
+        self._output: deque[str] = deque(maxlen=OUTPUT_LINES)  # the last output of Strata: a launch, or its setup (install)
+        self._output_label: str | None = None                   # what that output belongs to (Logs page)
         self._outputs: dict[str, deque[str]] = {}  # the last launch's output per model
         self._busy = False  # an unload or shutdown is in progress
         self._placeholder = placeholder or _NoPlaceholder()
@@ -171,10 +194,22 @@ class Launcher:
         """True while an unload or the container stop runs."""
         return self._busy
 
+    def launch_error(self, name: str) -> str | None:
+        """Strata's message when the last launch of `name` ended with an error; None while it runs or after a success."""
+        launch = self._launch
+        if launch is None or launch.name != name or launch.process.poll() is None:
+            return None
+        return launch.error
+
     def forget_output(self, name: str) -> None:
         """Drop the kept output of a model whose settings were deleted."""
         if name != self._active:
             self._outputs.pop(name, None)
+
+    @property
+    def output_label(self) -> str | None:
+        """The model whose launch, or the file whose update, wrote the last output (output())."""
+        return self._output_label
 
     def output(self, name: str | None = None) -> list[str]:
         """Output of the last launch, or of the last launch of one model (kept until the container ends)."""
@@ -227,6 +262,8 @@ class Launcher:
                 raise LaunchError("An unload is in progress.")
             if self.launch_running():
                 raise LaunchError(f"{self._launch.name} is still loading.")
+            if self.install_running():
+                raise LaunchError("Strata's setup is updating model files. Wait until it has finished.")
             if self._active is not None:
                 current = self.status(self._active)
                 if not current.unloaded:
@@ -241,6 +278,7 @@ class Launcher:
             env["PYTHONUNBUFFERED"] = "1"
             self._output = deque(maxlen=OUTPUT_LINES)
             self._outputs[name] = self._output
+            self._output_label = name
             self._placeholder.release()  # `strata launch` treats a busy port as a conflict
             # SIGINT must reach the launch: it is how it cancels a download cleanly. The child starts with
             # default handlers because exec resets handled signals, and this process never ignores SIGINT.
@@ -264,14 +302,68 @@ class Launcher:
             self._active = name
         threading.Thread(target=self._follow, args=(launch,), daemon=True).start()
 
-    def _follow(self, launch: _Launch) -> None:
+    # ---- newer model files
+
+    def install_running(self) -> bool:
+        install = self._install
+        return install is not None and install.process.poll() is None
+
+    def install(self, label: str, family: str, model: str, vision: bool) -> None:
+        """Run Strata's setup again for one installed model, in the background. That is how Strata gets a newer file
+        of a model ("re-run setup for it", strata_cli/launch/screens.py): setup checks the files under their current
+        names and downloads what is missing (inkling_family.files_of). Only while nothing is loaded, loading or
+        unloading; a load waits for it in turn.
+
+        Not `strata install`: in Strata's Docker image (0.2.24) it looks for setup.py in STRATA_INSTALL_DIR
+        (/data/install), where there is none, and stops with "this folder has no installer (setup.py)". So setup.py
+        is started the way `strata launch` starts it (runner.py: STRATA_CONTROL_INSTALL=1, PYTHONPATH and cwd the
+        Terminal folder, `--yes --no-start`). Checked after every Strata update whether `strata install` works in the
+        image (IMPLEMENTATION.md, section 15); then this goes back to `strata install`."""
+        with self._lock:
+            if self._busy or self.launch_running() or self._active is not None:
+                raise LaunchError("A model is loaded or loading. Unload it first.")
+            if self.install_running():
+                raise LaunchError("Strata's setup is already updating model files.")
+            terminal = self._setup_py.parent
+            args = [str(self._python), str(self._setup_py), "--yes", "--no-start", "--family", family, "--model", model,
+                    "--vision", "yes" if vision else "no", "--data-dir", str(self._data_dir)]
+            env = dict(self._env)
+            env.pop("STRATA_LAUNCH_KEY", None)
+            for key in ("PYTHONHOME", "VIRTUAL_ENV", "STRATA_ALLOW_NO_ENGINE"):
+                env.pop(key, None)
+            env.update(STRATA_CONTROL_INSTALL="1", STRATA_NEED_ENGINE="1", PYTHONNOUSERSITE="1",
+                       PYTHONPATH=str(terminal), PYTHONUNBUFFERED="1")
+            self._install_output = deque(maxlen=OUTPUT_LINES)
+            # Strata's setup is part of what a launch does too, so the Logs page shows it in the launch output
+            self._output = self._install_output
+            self._output_label = f"update of {label}"
+            try:
+                process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           text=True, errors="replace", env=env, cwd=str(terminal), start_new_session=True)
+            except OSError as exc:
+                raise LaunchError(f"Could not start Strata's setup: {exc}") from exc
+            install = _Launch(label, process, self._clock())
+            self._install = install
+        threading.Thread(target=self._follow, args=(install, self._install_output, "Strata's setup"), daemon=True).start()
+
+    def install_state(self) -> dict:
+        """The last update run: what it updates, whether it runs, Strata's message when it failed, its last lines."""
+        install = self._install
+        if install is None:
+            return {"label": None, "started": None, "running": False, "exit_code": None, "error": None, "lines": []}
+        return {"label": install.name, "started": install.started, "running": install.process.poll() is None, "exit_code": install.exit_code,
+                "error": install.error, "lines": list(self._install_output)[-40:]}
+
+    def _follow(self, launch: _Launch, out: deque | None = None, what: str = "strata launch") -> None:
         assert launch.process.stdout is not None
-        out = self._outputs[launch.name]
+        out = self._outputs[launch.name] if out is None else out
         with launch.process.stdout:
             for line in launch.process.stdout:
                 out.append(line.rstrip("\n"))
         launch.exit_code = launch.process.wait()
-        out.append(f"[strata launch ended with exit code {launch.exit_code}]")
+        out.append(f"[{what} ended with exit code {launch.exit_code}]")
+        if launch.exit_code and not self._busy:   # an unload cancels with SIGINT: no error then
+            launch.error = failure_message(list(out), launch.exit_code, what)
 
     def tick(self) -> None:
         """Called about once a second: take the API port back when nothing serves on it any more.
@@ -353,6 +445,8 @@ class Launcher:
             self._busy = True
             name = self._active
         self._cancel_launch(SHUTDOWN_INT_WAIT_S, SHUTDOWN_TERM_WAIT_S)
+        if self.install_running():   # a download of newer files: ended with the container, resumed by the next run
+            _signal_group(self._install.process.pid, signal.SIGTERM)
         if name is None:
             return
         remaining = budget_s - (self._clock() - start)

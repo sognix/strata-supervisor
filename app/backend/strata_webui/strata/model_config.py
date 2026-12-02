@@ -23,11 +23,13 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # Inkling-2-Mini: strata_cli/launch/settings.py inkling_kv_modes (fp16 and fp8 everywhere, k8v8 and k8v4 on CUDA; on HIP,
 # Metal and SYCL Strata turns those two into fp8 and says so). Qwen3.6-35B-A3B: its engine takes fp32 (the default), fp16,
 # fp8 and fp4, but `strata launch --kv` accepts only fp16 and fp8 of them (settings.py KV_MODES; runner.py passes those on
-# for arch qwen35moe). Hy4-Flash: none. A Flash-Next value left in such a file (int8, the old default) also means Strata's
+# for arch qwen35moe). Ornith-1.5-35B-A3B (Strata 0.2.23, #7134) is the same architecture on the same engine path,
+# so the same two. Inkling-2-Mini's default since Strata 0.2.24 is "auto": fp8 on NVIDIA cards, fp16 elsewhere. Hy4-Flash: none. A Flash-Next value left in such a file (int8, the old default) also means Strata's
 # default: it is accepted and not passed on.
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
+    "ornith": ("fp16", "fp8"),
     "hy4-flash": (),
 }
 VISION_MODES = ("off", "on", "gpu", "cpu")
@@ -38,7 +40,8 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later; runner.py and setup.py
 # name them the same way). Their engines take no KV format, RAM mode, VRAM reserve or draft layer, and refuse flags
 # they do not know (serve/hy4_kind.py), so to_flags() leaves those out. Pictures are on or off, and the drafter
-# is switched off with `--drafting off` (without it Hy4-Flash drafts, Inkling-2-Mini measures first, Strata 0.2.21).
+# is switched off with `--drafting off` (without it Hy4-Flash drafts, Inkling-2-Mini measures first, Strata 0.2.21;
+# Inkling-2-Mini's drafter is DFlash 2 since Strata 0.2.23).
 NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini"})
 # Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); the others up to 8.
 MAX_PARALLEL = {"inkling-2-mini": 64}
@@ -219,7 +222,7 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--kv", cfg.kv]  # else Strata's default for this family
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
     if native and cfg.mtp == "off":
-        flags += ["--drafting", "off"]  # the drafter (DFly2, DSpark); else Strata's default (inkling_kind.wants_drafter)
+        flags += ["--drafting", "off"]  # the drafter (DFly2, DFlash 2); else Strata's default (inkling_kind.wants_drafter)
     elif cfg.mtp and not native:
         flags += ["--mtp", cfg.mtp]
     if cfg.parallel:

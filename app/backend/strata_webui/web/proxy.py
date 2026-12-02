@@ -19,6 +19,8 @@ import http.client
 import json
 from http.server import BaseHTTPRequestHandler
 
+from ..core.messages import supervisor_error
+
 CONNECT_TIMEOUT_S = 5
 # The largest request body passed on. Requests with pictures can be big; Strata has its own limits beyond this.
 MAX_BODY = 256 * 1024 * 1024
@@ -77,6 +79,8 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes | None:
 def _answer(handler: BaseHTTPRequestHandler, status: int, message: str, close: bool = False) -> None:
     """An error of our own, in the OpenAI error format the placeholder uses as well."""
     kind = "service_unavailable" if status == 503 else "invalid_request_error"
+    # tagged and logged (messages.py); a client that keeps asking while nothing is loaded is logged once
+    message = supervisor_error(message, key="proxy-503" if status == 503 else None)
     body = json.dumps({"error": {"message": message, "type": kind}}).encode()
     if close:
         handler.close_connection = True

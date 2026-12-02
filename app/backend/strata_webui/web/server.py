@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..core.messages import supervisor_error
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, check_model_name
 from . import proxy
@@ -66,7 +67,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _error(self, status: int, message: str) -> None:
-        self._send_json(status, {"error": message})
+        # Every refusal of the web UI's own API is the supervisor's (messages.py); Strata's messages reach the page
+        # inside normal answers (status, plan, identify), tagged there.
+        self._send_json(status, {"error": supervisor_error(message)})
 
     def _host_allowed(self) -> bool:
         allowed = self.app.allowed_hosts
@@ -204,6 +207,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/own-models/identify":
                 self._send_json(200, app.identify_own_model(body))
+                return
+            if path == "/api/model-files/update":
+                self._send_json(200, app.update_model_file(body))
                 return
             if path == "/api/model-files/delete":
                 self._send_json(200, app.delete_model_file(body))

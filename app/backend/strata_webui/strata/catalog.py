@@ -51,18 +51,30 @@ NATIVE_KINDS = ("hy4", "inkling")
 def native_kind(family):
     entry = own.get(family) or {}
     return next((k for k in NATIVE_KINDS if entry.get(k)), None)
-def native_files(kind, model):
+def family_module(kind):
     try:
         import importlib
-        mod = importlib.import_module("strata_control." + kind + "_family")
-        names = mod.files_of(model, True)
-        # Inkling-2-Mini's GGUF builds (Strata 0.2.21): setup fetches the original drafter mtp.safetensors, not the
-        # DSpark GGUF that files_of() still names (setup.py inkling_fetch_drafter)
-        if kind == "inkling" and mod.is_gguf_build(model):
-            names = [mod.MTP_FILE if n == mod.DSPARK_GGUF_FILE else n for n in names]
+        return importlib.import_module("strata_control." + kind + "_family")
+    except Exception:
+        return None
+def native_files(kind, model):
+    # The files Strata downloads for one build. Inkling-2-Mini (Strata 0.2.23): the DFlash 2 drafter
+    # dflash2.safetensors sits beside every build and is named only with drafter=True (setup.py inkling_fetch_dflash2).
+    mod = family_module(kind)
+    try:
+        names = mod.files_of(model, True, drafter=True) if kind == "inkling" else mod.files_of(model, True)
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
     except Exception:
         return None
+def native_old_files(kind, model):
+    # Names an older Strata wrote that this one still uses when they are on disk (Inkling-2-Mini 0.2.23: the
+    # 0.2.22 picture reader, the 0.2.22 SQ-20 file), and drafter files it no longer uses (DSpark, mtp.safetensors).
+    mod = family_module(kind)
+    if kind != "inkling" or mod is None:
+        return [], []
+    used = [getattr(mod, "VISION_FILE_V1", None), *(getattr(mod, "LEGACY_BUILD_FILES", {}) or {}).get(model, ())]
+    unused = [getattr(mod, "MTP_FILE", None), getattr(mod, "DSPARK_GGUF_FILE", None)]
+    return [n for n in used if n], [n for n in unused if n]
 # Every family of the table, as Catalog.rows() lists them since Strata 0.2.16 (#5869).
 for fam in cat.strata.model_table(hw):
     kind = native_kind(fam.get("family"))
@@ -70,6 +82,7 @@ for fam in cat.strata.model_table(hw):
         fit = size.get("context_fit")  # own-path families: the card's need before the context, and bytes per context token
         nfit = size.get(kind) if kind else None  # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
         contexts = context_list(fam.get("family"), size.get("model"))
+        old_used, old_unused = native_old_files(kind, size.get("model"))
         rows.append({
             "family": fam.get("family"), "family_title": fam.get("title"), "model": size.get("model"),
             "about": size.get("about"), "download_gb": size.get("download_gb"), "experts_gb": size.get("experts_gb"),
@@ -79,6 +92,10 @@ for fam in cat.strata.model_table(hw):
             "context_fit": fit if isinstance(fit, dict) else None,
             "native": kind, "native_fit": nfit if isinstance(nfit, dict) else None,
             "files": native_files(kind, size.get("model")) if kind else None,
+            "old_files": old_used, "retired_files": old_unused,
+            # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
+            # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
+            "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "folder": str(fam.get("family") or "") if kind
                 else (families.get(fam.get("family")) or {}).get("tag", "") + str(size.get("model") or ""),
             "contexts": contexts,

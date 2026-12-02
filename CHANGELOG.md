@@ -3,6 +3,21 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.9] - 2026-12-02
+
+Built on Strata `0.2.24`.
+
+- Added a button to update model files when Strata has a newer version available, visible on the Models page.
+- The top bar now shows an "updating" status and a cancel button when Strata is downloading newer model files.
+- The Logs page now displays output from Strata's setup process when updating model files, labeled as "update of [model name]".
+- The Logs page "Supervisor" tab is now labeled "Container log" to clarify it matches docker logs.
+- Error messages from Strata and the Supervisor are now clearly tagged in the UI and logs to distinguish their source.
+- The model picker now shows badges for versions that are no longer offered by Strata or have updates available.
+- Retired drafter files (DSpark, mtp.safetensors) are now marked as "old drafter, not used since Strata 0.2.23" on the Models page.
+- The KV format default for Inkling-2-Mini is now shown as "fp8 on NVIDIA, else fp16" in the settings form.
+- The drafter description for Inkling-2-Mini now correctly identifies it as DFlash 2 instead of DSpark.
+- Added support for the Ornith model family in the KV format options.
+
 ## [v1.0.8] - 2026-11-30
 
 Built on Strata `0.2.22`.
