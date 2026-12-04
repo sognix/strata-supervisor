@@ -58,8 +58,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
+            # img-src data: for the test chat's pictures, which the page reads into data: URLs (app.js, chatTab)
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -151,6 +152,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, self.app.own_models())
             elif path == "/api/changelog":
                 self._send_json(200, self.app.changelog())
+            elif path == "/api/live":
+                self._send_json(200, self.app.live())
             elif path == "/api/logs":
                 self._send_json(200, self.app.logs())
             elif LOG_ROUTE.fullmatch(path):

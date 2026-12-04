@@ -98,9 +98,11 @@ class NativeFilesTest(unittest.TestCase):
         self.hy4 = hy4
 
     def test_listed_file_by_file(self) -> None:
-        names = sorted(e["name"] for e in model_files.listing(self.data, self.own)["strata"])
-        self.assertEqual(names, ["coder-IQ1_M", "hy4-flash/Hy4-Flash-Engram-Q8.strata", "hy4-flash/Hy4-Flash-SQ-64.strata",
-                                 "hy4-flash/Hy4-Flash-Vision.strata"])
+        entries = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}
+        self.assertEqual(sorted(entries), ["coder-IQ1_M", "hy4-flash/Hy4-Flash-Engram-Q8.strata", "hy4-flash/Hy4-Flash-SQ-64.strata",
+                                           "hy4-flash/Hy4-Flash-SQ-96.strata", "hy4-flash/Hy4-Flash-Vision.strata"])
+        # the unfinished download is listed under the name of the file it becomes (2026-12-04; before, it was hidden)
+        self.assertEqual(entries["hy4-flash/Hy4-Flash-SQ-96.strata"]["kind"], "partial")
 
     def test_one_build_goes_the_shared_file_stays(self) -> None:
         result = model_files.delete(str(self.hy4 / "Hy4-Flash-SQ-64.strata"), self.data, self.own)

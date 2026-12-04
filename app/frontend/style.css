@@ -19,9 +19,12 @@
 a { color: var(--accent); }
 html, body { margin: 0; height: 100%; }
 body { font: 14px/1.45 "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-.app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.app { --side-w: 240px; display: grid; grid-template-columns: var(--side-w) 1fr; min-height: 100vh; }
 .app.collapsed { grid-template-columns: 0 1fr; }
-.app.collapsed aside { display: none; }
+.app.collapsed aside, .app.collapsed .side-grip { display: none; }
+/* drag handle on the sidebar's right edge: changes its width (app.js, sidebar width) */
+.side-grip { position: fixed; top: 0; left: calc(var(--side-w) - 3px); width: 6px; height: 100vh; cursor: col-resize; z-index: 5; }
+.side-grip:hover, .side-grip.dragging { background: var(--accent-bg); }
 
 /* sidebar */
 aside { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 2px; position: sticky; top: 0; height: 100vh; overflow: auto; }
@@ -115,6 +118,7 @@ button svg, span[data-icon] svg { width: 16px; height: 16px; display: block; }
 
 /* tiles: RAM modes, cards, hardware facts */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.tiles.four { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .tiles.two { grid-template-columns: repeat(auto-fill, minmax(max(300px, calc(50% - 6px)), 1fr)); }
 .tile { border: 1px solid var(--line); background: var(--field); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 label.tile { cursor: pointer; position: relative; }
@@ -210,3 +214,28 @@ button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; 
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
+
+/* test chat (config page, Chat tab) */
+.chat { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 10px; }
+.msg { padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; display: grid; gap: 6px; max-width: 85%; }
+.msg.user { align-self: flex-end; background: var(--accent-bg); }
+.msg.bot { align-self: flex-start; background: var(--field); border: 1px solid var(--line); }
+.msg .think { color: var(--muted); font-size: 12.5px; }
+.msg .think summary { cursor: pointer; }
+.msg img { max-width: 260px; max-height: 200px; border-radius: 8px; display: block; }
+.thumb { position: relative; }
+.thumb img { height: 64px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.thumb button { position: absolute; top: 2px; right: 2px; background: var(--card); padding: 2px; border-radius: 6px; }
+
+/* Models page: a folded group of files inside a list (the files the builds of one family share) */
+.rows > details.group { border-top: 1px solid var(--line); }
+.rows > details.group:first-child { border-top: 0; }
+details.group > summary { display: flex; align-items: center; gap: 12px; padding: 12px 18px; cursor: pointer; list-style: none; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary:hover { background: var(--soft); }
+details.group > summary .caret { color: var(--muted); transition: transform .15s; display: inline-flex; }
+details.group[open] > summary .caret { transform: rotate(90deg); }
+details.group > .rows > .row { padding-left: 46px; }
+details.group > .rows > .row:first-child { border-top: 1px solid var(--line); }
+details.group > summary .title { font-weight: 600; }
+details.group > summary .sub { color: var(--muted); font-size: 12px; }

@@ -61,6 +61,7 @@ const STRATA_MODELS_DIR = "/data/Strata-data/models";
 
 // Sizes the UI computes are in MiB and GiB (1024). Sizes Strata itself prints (download sizes, plan texts) are shown as Strata gives them.
 const ICONS = {
+  dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="13" y="3" width="8" height="6" rx="1.5"/><rect x="3" y="15" width="8" height="6" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/></svg>',
   models: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
   logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>',
   chip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>',
@@ -75,6 +76,8 @@ const ICONS = {
   busy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>',
   disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.8" fill="currentColor"/></svg>',
   caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
 };
@@ -339,7 +342,8 @@ async function deleteConfig(name) {
 }
 
 function renderShell() {
-  const route = (location.hash.slice(2).split("/")[0]) || "configs";
+  const first = location.hash.slice(2).split("/")[0];
+  const route = ["configs", "models", "new", "logs", "hardware"].includes(first) ? first : "dashboard";
   document.querySelectorAll(".nav[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === route));
   const nav = $("model-nav");
   nav.replaceChildren(...(models ? models.configs : []).map((c) => {
@@ -385,6 +389,174 @@ function setCrumb(...parts) {
   $("crumb").replaceChildren(...parts.flatMap((p, i) => [
     i ? el("span", { class: "rest" }, " / ") : null,
     p.href ? el("a", { href: p.href }, p.text) : el("span", { class: i ? "rest" : "" }, p.text)]).filter((x) => x !== null));
+}
+
+// ---- page: dashboard (the start page)
+
+// The live card, and below it every config with its model: Strata's build (on disk when Strata reports it installed
+// and its files are in its models folder) or the own GGUF folder in /models (GET /api/model-files).
+function dashboardPage() {
+  setCrumb({ text: "Dashboard" });
+  const box = el("div", { class: "stack" });
+  $("view").replaceChildren(box);
+  let files = null;
+  let error = null;
+  let live = null;       // GET /api/live: { name, metrics, error }
+  let liveError = null;  // the request itself failed
+  const liveBox = el("div");
+  const tableBox = el("div", { class: "stack" });
+  box.append(liveBox, tableBox);
+
+  async function load() {
+    try { files = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
+    render();
+  }
+
+  async function poll() {
+    try { live = await api("/api/live"); liveError = null; } catch (e) { liveError = e.message; }
+    renderLive();
+  }
+
+  // Strata also counts a build as installed when a config of it runs from an own GGUF folder (--model-path), so
+  // only rows with their files in Strata's models folder count here. Families with their own engine keep all builds
+  // in one folder: a build is there when its own file is (the one with the version in its name, also an older name).
+  function onDisk(row) {
+    if (!files) return false;
+    const folder = String(row.folder || "").toLowerCase();
+    const names = new Set((files.strata || []).map((e) => e.name.toLowerCase()));
+    if (!nativeKind(row)) return names.has(folder);
+    const own = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].filter((n) => n.includes(row.model));
+    return own.some((n) => names.has(`${folder}/${n}`.toLowerCase()));
+  }
+
+  // One row per config (the main thing, user 2026-12-04), its model below it: Strata's build or the own GGUF folder,
+  // and whether its files are on disk. A click on the row opens the config.
+  function render() {
+    const configs = models ? models.configs : [];
+    const catalog = models ? models.catalog : { rows: [] };
+    const own = files && files.own ? files.own : [];
+    const configRows = configs.map((c) => {
+      const cfg = c.config;
+      let modelText, where, kind, onDiskNow = null, extra = null;
+      if (!cfg) {
+        modelText = el("span", { class: "error-text" }, c.error);
+      } else if (cfg.model_path) {
+        const entry = own.find((e) => e.path === cfg.model_path);
+        modelText = entry ? entry.name : cfg.model_path;
+        where = cfg.model_path;
+        kind = "own GGUF";
+        onDiskNow = files ? Boolean(entry) : null;
+      } else {
+        const row = catalogRow(cfg);
+        modelText = row ? `${groupOf(row).title} · ${versionLabel(row)}` : [cfg.family, cfg.model].filter(Boolean).join(" ");
+        where = row ? `${row.family} ${row.model}` : "";
+        kind = "Strata";
+        onDiskNow = files && row ? Boolean(row.installed && onDisk(row)) : null;
+        if (row && !row.offered) extra = badge("no longer offered by Strata", "warn");
+      }
+      const st = modelState(c.name);
+      return el("div", { class: "row", onclick: () => go(`#/configs/${c.name}`), title: `Open ${c.name}` },
+        el("span", { class: "dot " + st }),
+        el("div", { class: "grow" },
+          el("div", { class: "title mono" }, c.name),
+          el("div", { class: "sub" }, modelText, where ? el("span", { class: "mono" }, ` · ${where}`) : null)),
+        extra,
+        onDiskNow === false ? badge("not downloaded yet", "warn") : null,
+        kind ? badge(kind, "plain") : null,
+        stateBadge(st));
+    });
+    const notes = [
+      catalog.error ? el("div", { class: "banner error" }, catalog.error) : null,
+      error ? el("div", { class: "banner error" }, error) : null,
+    ].filter(Boolean);
+    const empty = !models ? "Loading…" : "No model configs yet. Use “New config”.";
+    tableBox.replaceChildren(
+      ...notes,
+      el("section", { class: "card" },
+        cardHead({ title: "Model configs", extra: [el("span", { class: "count" }, `(${configs.length})`)], hint: "Each with its model" }),
+        el("div", { class: "rows" }, ...(configRows.length ? configRows : [el("div", { class: "empty" }, empty)]))));
+  }
+
+  // The live card: what the loaded model does right now, from Strata's /metrics (strata/metrics.py). At most one model
+  // is loaded. Fields an engine does not fill are left out.
+  function renderLive() {
+    const name = status && status.model.active;
+    const st = name ? modelState(name) : "stopped";
+    const extra = name ? [el("a", { href: `#/configs/${name}`, class: "mono" }, name), stateBadge(st)] : [badge("none loaded")];
+    const m = live && live.name === name ? live.metrics : null;
+    const head = { title: "Loaded model", extra, hint: m && m.engine.engine ? m.engine.engine : null };
+    const err = liveError || (live && live.error);
+    if (!name || st === "stopped") { liveBox.replaceChildren(card(head, el("div", { class: "muted" }, "No model is loaded."))); return; }
+    if (st === "loading") {
+      // the same progress line and bar as the config page's header (progressOf: Strata's download line)
+      const prog = progressOf(activeLaunch);
+      liveBox.replaceChildren(card(head, el("div", { style: "display:grid;gap:6px" },
+        el("div", { class: "small muted" }, prog ? prog.text : "Live figures show up when the model is ready."),
+        prog && prog.pct !== null ? meter(prog.pct) : null)));
+      return;
+    }
+    if (!m) {
+      liveBox.replaceChildren(card(head, err ? el("div", { class: "banner error" }, err)
+        : el("div", { class: "muted" }, st === "ready" ? "Reading Strata’s figures…"
+          : st === "unloading" ? "Unloading." : "Live figures show up when the model is ready.")));
+      return;
+    }
+    liveBox.replaceChildren(card(head, err ? el("div", { class: "banner error" }, err) : null, liveTiles(m)));
+  }
+
+  function liveTiles(m) {
+    const l = m.live, e = m.engine, last = m.last;
+    const num = (x) => (typeof x === "number" ? x.toLocaleString("en") : "–");
+    const rate = (x) => (typeof x === "number" ? `${x.toFixed(1)} tok/s` : "–");
+    const share = (a, b) => (typeof a === "number" && b ? meter((100 * a) / b) : null);
+    const tile = (title, badges, text, bar) => el("div", { class: "tile" },
+      el("div", { class: "h" }, title, el("span", { class: "grow" }), ...badges), el("p", {}, text), bar);
+
+    let phase;
+    if (l.state === "reading") {
+      phase = tile("Phase", [badge("reading the prompt", "loading")],
+        l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt.", share(l.prompt_read, l.prompt_total));
+    } else if (l.state === "generating") {
+      phase = tile("Phase", [badge(l.phase || "generating", "loading")],
+        `${num(l.generated)}${l.max_tokens ? ` of at most ${num(l.max_tokens)}` : ""} tokens written` +
+        (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : ""), share(l.generated, l.max_tokens));
+    } else {
+      phase = tile("Phase", [badge(l.state || "unknown", l.state === "idle" ? "" : "warn")], "Waiting for a request.", null);
+    }
+    const busy = l.state === "generating" || l.state === "reading";
+    const speed = tile("Speed", [badge(busy && typeof l.tok_s === "number" ? rate(l.tok_s) : last ? rate(last.decode_tok_s) : "–", "plain")],
+      busy ? `Writing now; mean of this request ${rate(l.tok_s_mean)}, prompt ${rate(l.prefill_tok_s_mean)}.`
+        : last ? `Last request: ${num(last.output_tokens)} token${last.output_tokens === 1 ? "" : "s"} in ${typeof last.duration_s === "number" ? last.duration_s.toFixed(1) : "–"} s.`
+          : "No request yet.", null);
+    const queueCount = (l.queued || 0) + (l.waiting || 0);
+    const queue = tile("Queue", [badge(queueCount ? `${queueCount} waiting` : "empty", queueCount ? "warn" : "")],
+      `${num(l.running || 0)} running` + (l.parallel ? ` of ${num(l.parallel)} at once` : "") +
+        (e.parallel && e.parallel !== l.parallel ? ` (up to ${num(e.parallel)})` : "") + ".", null);
+    const ctx = e.max_context ? (100 * m.context_used) / e.max_context : null;
+    const context = tile("Context", [badge(ctx !== null ? `${ctx.toFixed(ctx < 10 ? 1 : 0)} %` : "–", "plain")],
+      `${num(m.context_used)} of ${num(e.max_context)} tokens ${busy ? "in this request" : last ? "in the last request" : "used"}` +
+        (typeof l.reused === "number" && l.reused && busy ? `, ${num(l.reused)} from the cache` : "") + ".",
+      ctx !== null ? meter(ctx) : null);
+    const t = m.totals;
+    const totals = typeof t.requests === "number" ? el("p", { class: "muted small", style: "margin:0" },
+      `Since the load: ${num(t.requests)} request${t.requests === 1 ? "" : "s"}, ${num(t.prompt_tokens)} tokens in, ${num(t.output_tokens)} out.`) : null;
+    // bottom right, under the Context tile: the config's test chat (user, 2026-12-04)
+    const chat = el("button", { onclick: () => go(`#/configs/${live.name}/chat`) }, icon("chat"), "Test chat");
+    return el("div", { class: "stack" }, el("div", { class: "tiles four" }, phase, speed, queue, context),
+      el("div", { style: "display:flex;align-items:center;gap:10px" }, totals, el("div", { class: "grow" }), chat));
+  }
+
+  // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
+  let seen = status ? `${status.model.active}|${status.model.state}|${status.model.launch_running}` : "";
+  function update() {
+    const now = status ? `${status.model.active}|${status.model.state}|${status.model.launch_running}` : "";
+    if (now !== seen) { seen = now; load(); } else render();
+    renderLive();
+  }
+
+  load();
+  poll();
+  return { update, poll };
 }
 
 // ---- page: model list
@@ -451,7 +623,7 @@ function modelPage(name, tab) {
   let head = el("div");
   const headProgress = el("div", { class: "card-body hidden" });
   const header = el("section", { class: "card" }, head, headProgress);
-  const tabs = el("div", { class: "seg" }, ...["overview", "logs", "settings"].map((t) =>
+  const tabs = el("div", { class: "seg" }, ...["overview", "chat", "logs", "settings"].map((t) =>
     el("a", { class: "chip" + (t === tab ? " on" : ""), href: `#/configs/${name}/${t}` }, t[0].toUpperCase() + t.slice(1))));
   const body = el("div", { class: "stack" });
   $("view").replaceChildren(el("div", { class: "stack" }, header, tabs, body));
@@ -466,7 +638,8 @@ function modelPage(name, tab) {
       el("div", { class: "small muted" }, prog.text), prog.pct !== null ? meter(prog.pct) : null));
   }
   updateHeader();
-  const inner = tab === "logs" ? modelLogsTab(body, name) : tab === "settings" ? settingsForm(body, name, entry) : overviewTab(body, name, entry);
+  const inner = tab === "logs" ? modelLogsTab(body, name) : tab === "settings" ? settingsForm(body, name, entry)
+    : tab === "chat" ? chatTab(body, name, entry) : overviewTab(body, name, entry);
   return {
     update() { updateHeader(); if (inner && inner.update) inner.update(); },
     poll() { if (inner && inner.poll) inner.poll(); },
@@ -642,6 +815,184 @@ function logSwitcher(container, grid, options, panels, start) {
     grid.replaceChildren(...shown.map((p) => p.node));
   }
   layout();
+}
+
+// ---- config page: a small test chat with the loaded model
+
+// The conversation of each config while the page stays open (switching tabs keeps it; a reload clears it). Nothing is
+// stored on the server. Requests go to /v1/chat/completions on this port (web/proxy.py) with the API key, streamed.
+// Strata sends the thinking part as delta.reasoning_content and the answer as delta.content; the last chunk carries
+// usage and timings (checked with Inkling-2-Mini, Strata 0.2.24).
+const chats = new Map();  // config name -> [{ role, content, reasoning, stats, error }]
+let apiKeyCache = null;
+
+function chatTab(body, name, entry) {
+  if (!chats.has(name)) chats.set(name, []);
+  const list = chats.get(name);
+  let controller = null;
+  // Pictures: only for a config with the picture reader on whose build reads pictures (catalog `images`). They go to
+  // Strata as data: URLs inside the request (OpenAI image_url parts; serve/frontend.py reads them; JPEG/PNG/BMP/GIF as
+  // they are, other formats converted by Strata) and are kept nowhere but in this page's memory.
+  const cfg = entry && entry.config;
+  const row = cfg && catalogRow(cfg);
+  const canSee = Boolean(cfg && cfg.vision && cfg.vision !== "off" && (!row || row.images));
+  let pending = [];  // pictures for the next message: { name, url }
+  const thumbs = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
+  const picker = el("input", { type: "file", accept: "image/*", multiple: true, class: "hidden" });
+  const attach = el("button", { class: canSee ? "" : "hidden", title: "Add pictures (or paste one into the message field)",
+    onclick: () => picker.click() }, icon("image"), "Picture");
+  const pictureNote = el("div");
+  const log = el("div", { class: "chat" });
+  const note = el("div");
+  const input = el("textarea", { rows: 3, placeholder: "Message (Enter sends, Shift+Enter for a new line)" });
+  const send = el("button", { class: "primary", onclick: () => submit() }, icon("play"), "Send");
+  const stop = el("button", { class: "danger hidden", onclick: () => controller && controller.abort() }, icon("stop"), "Stop");
+  const clear = el("button", { onclick: () => { if (controller) controller.abort(); list.length = 0; pending = []; renderThumbs(); renderLog(); } }, icon("trash"), "New chat");
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+  function addFiles(files) {
+    const images = [...files].filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return false;
+    if (!canSee) {
+      pictureNote.replaceChildren(el("div", { class: "banner note" },
+        "Strata Supervisor info: This config reads no pictures. Turn on “Pictures (vision)” in its Settings and load it again."));
+      return true;
+    }
+    for (const file of images) {
+      const reader = new FileReader();
+      reader.onload = () => { pending.push({ name: file.name || "pasted picture", url: reader.result }); renderThumbs(); };
+      reader.readAsDataURL(file);
+    }
+    return true;
+  }
+  picker.addEventListener("change", () => { addFiles(picker.files); picker.value = ""; });
+  input.addEventListener("paste", (e) => { if (e.clipboardData && addFiles(e.clipboardData.files)) e.preventDefault(); });
+  function renderThumbs() {
+    thumbs.replaceChildren(...pending.map((p, i) => el("div", { class: "thumb", title: p.name },
+      el("img", { src: p.url, alt: p.name }),
+      el("button", { class: "icon", title: "Remove", onclick: () => { pending.splice(i, 1); renderThumbs(); } }, icon("trash")))));
+    fit();
+  }
+  body.append(card({ title: "Chat", hint: canSee ? "A quick test with the loaded model. Pictures go along with a message. Not saved."
+    : "A quick test with the loaded model. Not saved." }, note, log, pictureNote, thumbs, input,
+    el("div", { style: "display:flex;gap:10px;align-items:center" }, send, stop, attach, picker, el("div", { class: "grow" }), clear)));
+
+  // The message list takes the window's height below its top, minus the input and buttons and a margin, so the
+  // card ends 40 px (the page's bottom padding) above the window's bottom edge and follows a resize (user, 2026-12-04).
+  const chatCard = body.lastElementChild;
+  function fit() {
+    if (!log.isConnected) { window.removeEventListener("resize", fit); return; }
+    const top = log.getBoundingClientRect().top + window.scrollY;
+    const below = chatCard.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom;
+    log.style.height = `${Math.max(200, Math.floor(window.innerHeight - top - below - 40))}px`;
+  }
+  window.addEventListener("resize", fit);
+
+  const ready = () => modelState(name) === "ready";
+  function update() {
+    const ok = ready();
+    note.replaceChildren(...(ok ? [] : [el("div", { class: "banner note" },
+      "Strata Supervisor info: The chat works only while this config is loaded. Load it first.")]));
+    input.disabled = !ok;
+    send.disabled = !ok || Boolean(controller);
+    fit();
+  }
+
+  function bubble(m) {
+    if (m.role === "user") return el("div", { class: "msg user" }, ...(m.images || []).map((p) => el("img", { src: p.url, alt: p.name, title: p.name })),
+      m.content ? el("div", {}, m.content) : null);
+    const parts = [];
+    if (m.reasoning) {
+      const d = el("details", { class: "think" }, el("summary", { onclick: () => { m.thinkOpen = !d.open; } },
+        m.content || m.error ? "Thinking" : "Thinking…"), el("div", {}, m.reasoning));
+      // open while it thinks, closed once the answer starts, unless the user clicked it (the toggle event also fires
+      // when the code sets open, so only a click counts)
+      d.open = m.thinkOpen !== undefined ? m.thinkOpen : !m.content && !m.error;
+      parts.push(d);
+    }
+    if (m.content) parts.push(el("div", {}, m.content));
+    if (!m.content && !m.reasoning && !m.error) parts.push(el("div", { class: "muted" }, "…"));
+    if (m.error) parts.push(el("div", { class: "banner error" }, m.error));
+    if (m.stats) parts.push(el("div", { class: "small muted" }, m.stats));
+    return el("div", { class: "msg bot" }, ...parts);
+  }
+
+  function renderLog() {
+    log.replaceChildren(...(list.length ? list.map(bubble) : [el("div", { class: "empty" }, "No messages yet.")]));
+    log.scrollTop = log.scrollHeight;
+    update();
+  }
+
+  function statsOf(chunk) {
+    const t = chunk.timings || {}, u = chunk.usage || {};
+    const out = [];
+    if (typeof u.prompt_tokens === "number") out.push(`${u.prompt_tokens} tokens in`);
+    if (typeof u.completion_tokens === "number") out.push(`${u.completion_tokens} out`);
+    if (typeof t.predicted_per_second === "number") out.push(`${t.predicted_per_second.toFixed(1)} tok/s`);
+    if (typeof t.prompt_per_second === "number") out.push(`prompt ${t.prompt_per_second.toFixed(1)} tok/s`);
+    return out.join(" · ");
+  }
+
+  async function submit() {
+    const text = input.value.trim();
+    if ((!text && !pending.length) || controller || !ready()) return;
+    input.value = "";
+    list.push({ role: "user", content: text, images: pending });
+    pending = [];
+    pictureNote.replaceChildren();
+    renderThumbs();
+    const answer = { role: "assistant", content: "", reasoning: "", stats: "", error: "" };
+    list.push(answer);
+    controller = new AbortController();
+    stop.classList.remove("hidden");
+    renderLog();
+    try {
+      if (apiKeyCache === null) apiKeyCache = (await api("/api/key", {})).api_key || "";
+      const messages = list.filter((m) => m !== answer && !m.error).map((m) => ({ role: m.role,
+        content: m.images && m.images.length ? [...(m.content ? [{ type: "text", text: m.content }] : []),
+          ...m.images.map((p) => ({ type: "image_url", image_url: { url: p.url } }))] : m.content }));
+      const response = await fetch("/v1/chat/completions", { method: "POST", signal: controller.signal,
+        headers: { "Content-Type": "application/json", ...(apiKeyCache ? { Authorization: `Bearer ${apiKeyCache}` } : {}) },
+        body: JSON.stringify({ model: name, stream: true, messages }) });
+      if (!response.ok) {
+        let msg = "";
+        try { const d = await response.json(); msg = (d.error && (d.error.message || d.error)) || ""; } catch (e) { /* no JSON */ }
+        // The placeholder's and the proxy's texts come tagged; anything else is Strata's answer.
+        throw new Error(/^Strata/.test(msg) ? msg : `Strata error: ${msg || `HTTP ${response.status}`}`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, cut).trim();
+          buffer = buffer.slice(cut + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") continue;
+          let chunk;
+          try { chunk = JSON.parse(data); } catch (e) { continue; }
+          if (chunk.error) throw new Error(`Strata error: ${chunk.error.message || JSON.stringify(chunk.error)}`);
+          const delta = (chunk.choices && chunk.choices[0] && chunk.choices[0].delta) || {};
+          if (delta.reasoning_content) answer.reasoning += delta.reasoning_content;
+          if (delta.content) answer.content += delta.content;
+          if (chunk.usage || chunk.timings) answer.stats = statsOf(chunk);
+        }
+        renderLog();
+      }
+    } catch (e) {
+      answer.error = e.name === "AbortError" ? "Strata Supervisor info: Stopped." : e.message;
+    }
+    controller = null;
+    stop.classList.add("hidden");
+    renderLog();
+  }
+
+  renderLog();
+  return { update };
 }
 
 function modelLogsTab(body, name) {
@@ -1497,6 +1848,7 @@ function modelFilesPage() {
   let data = null;
   let error = null;
   let wasRunning = false;
+  const openShared = new Set();  // folders whose shared files are unfolded, kept across the 2 s refresh
 
   async function load() {
     try { data = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
@@ -1535,6 +1887,7 @@ function modelFilesPage() {
   }
 
   function usesEntry(cfg, entry, list) {
+    if (entry.kind === "partial") return false;  // a download that has not finished is used by nothing yet
     if (list === "own") return cfg.model_path === entry.path;
     const row = catalogRow(cfg);
     if (cfg.model_path || !row) return false;
@@ -1547,7 +1900,7 @@ function modelFilesPage() {
       // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20): Strata still runs it, but only
       // while the file of the current name is not there (inkling_family.VISION_FILES, model_file_in).
       if (!(row.old_files || []).includes(file) || !wanted(file)) return false;
-      const onDisk = new Set((data ? data.strata : []).map((e) => e.name));
+      const onDisk = new Set((data ? data.strata : []).filter((e) => e.kind !== "partial").map((e) => e.name));
       const sameRole = (name) => /vision/i.test(name) === /vision/i.test(file) && !/^dflash2\./.test(name);
       return !row.files.some((x) => sameRole(x.name) && onDisk.has(`${folder}/${x.name}`));
     }
@@ -1578,6 +1931,7 @@ function modelFilesPage() {
           e.update ? el("div", { class: "info-box" }, ...[e.update.strata, e.update.supervisor].map(taggedBlock)) : null),
         used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
         !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
+        e.kind === "partial" ? badge("download not finished", "warn") : null,
         e.hard_linked ? badge("hard-linked", "warn") : null,
         e.kind === "link" ? badge("link", "warn") : null,
         badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
@@ -1589,11 +1943,103 @@ function modelFilesPage() {
     });
   }
 
+  // Families with an engine of their own keep every build in one folder (inkling-2-mini/, hy4-flash/). There the page
+  // shows one row per build (its own file: the one with the version in its name, also under an older name) and one
+  // folded row with the files the builds share (picture reader, drafter, Engram file, tokenizer, old files), each of
+  // those with its own actions as before (user, 2026-12-04). Other folders and loose files stay one row each.
+  function strataRows() {
+    const entries = data.strata;
+    const rowsOf = (models ? models.catalog.rows : []).filter((r) => nativeKind(r));
+    const out = [];
+    const done = new Set();
+    const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => e.name.split("/")[0]))];
+    for (const folder of folders) {
+      const inFolder = entries.filter((e) => e.name.split("/")[0] === folder);
+      const builds = rowsOf.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
+      if (!builds.length) continue;
+      for (const row of builds) {
+        const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].filter((n) => n.includes(row.model));
+        const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
+        if (!own.length) continue;
+        own.forEach((e) => done.add(e));
+        out.push(buildRow(row, own));
+      }
+      const shared = inFolder.filter((e) => !done.has(e));
+      shared.forEach((e) => done.add(e));
+      if (shared.length) out.push(sharedRow(folder, builds[0], shared));
+    }
+    const rest = entries.filter((e) => !done.has(e));
+    return [...out, ...(rest.length || !out.length ? rows(rest, "strata", "Strata has not downloaded a model yet.") : [])];
+  }
+
+  function blockedText() {
+    const busy = status && (status.model.active || status.model.busy || status.model.launch_running);
+    return busy ? "Unload the model first." : data.update_run && data.update_run.running ? "Strata's setup is updating model files." : "";
+  }
+
+  function buildRow(row, own) {
+    const used = (models ? models.configs : []).filter((c) => c.config && !c.config.model_path && catalogRow(c.config) === row).map((c) => c.name);
+    const bytes = own.reduce((n, e) => n + e.size_bytes, 0);
+    const partial = own.some((e) => e.kind === "partial");
+    const upd = own.find((e) => e.update);
+    const updatingThis = upd && data.update_run && data.update_run.running && data.update_run.label === upd.name;
+    const blocked = blockedText();
+    return el("div", { class: "row", style: "cursor:default" },
+      el("div", { class: "grow" },
+        el("div", { class: "title" }, `${groupOf(row).title} · ${versionLabel(row)}`),
+        el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
+        upd ? el("div", { class: "info-box" }, ...[upd.update.strata, upd.update.supervisor].map(taggedBlock)) : null),
+      partial ? badge("download not finished", "warn") : null,
+      !row.offered ? badge("no longer offered by Strata", "warn") : null,
+      used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+      badge(gib(bytes / GIB), "plain"),
+      updatingThis ? el("button", { class: "icon ok updating", title: "Updating: Strata's setup is downloading the newer file", disabled: true },
+        el("span", { class: "spin" }, icon("busy")))
+      : upd ? el("button", { class: "icon ok", title: blocked || "Update: download the newer file", disabled: Boolean(blocked), onclick: () => update(upd) }, icon("download")) : null,
+      el("button", { class: "icon danger", title: blocked || "Delete this build's files", disabled: Boolean(blocked),
+        onclick: () => removeBuild(row, own, used) }, icon("trash")));
+  }
+
+  function sharedRow(folder, row, shared) {
+    const used = [...new Set((models ? models.configs : []).filter((c) => c.config && shared.some((e) => usesEntry(c.config, e, "strata"))).map((c) => c.name))];
+    const bytes = shared.reduce((n, e) => n + e.size_bytes, 0);
+    const flags = [
+      shared.some((e) => e.update) ? badge("update available", "ok") : null,
+      shared.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+      shared.some((e) => retiredFile(e)) ? badge("has old files", "warn") : null];
+    const d = el("details", { class: "group" },
+      el("summary", {},
+        el("span", { class: "caret" }, icon("caret")),
+        el("div", { class: "grow" },
+          el("div", { class: "title" }, `${groupOf(row).title} · shared files`),
+          el("div", { class: "sub mono" }, `${folder}/ · ${shared.length} file${shared.length === 1 ? "" : "s"} the builds share`)),
+        ...flags,
+        used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+        badge(gib(bytes / GIB), "plain")),
+      el("div", { class: "rows" }, ...rows(shared, "strata", "")));
+    d.open = openShared.has(folder);
+    d.addEventListener("toggle", () => { if (d.open) openShared.add(folder); else openShared.delete(folder); });
+    return d;
+  }
+
+  async function removeBuild(row, own, used) {
+    const list = own.map((e) => `${e.path} (${gib(e.size_bytes / GIB)})`).join("\n");
+    const note = used.length ? `\n\nUsed by: ${used.join(", ")}. Strata downloads it again at their next load.` : "";
+    if (!confirm(`Delete ${groupOf(row).title} · ${versionLabel(row)}?\n\n${list}\n\nThe files the builds share stay. This cannot be undone.${note}`)) return;
+    let freed = 0;
+    try {
+      for (const e of own) freed += (await api("/api/model-files/delete", { path: e.path })).freed_bytes || 0;
+    } catch (e) { alert(e.message); }
+    await refreshModels();
+    await load();
+    if (freed) $("banners").append(el("div", { class: "banner note" }, `Deleted ${groupOf(row).title} · ${versionLabel(row)}, ${gib(freed / GIB)} freed.`));
+  }
+
   function render() {
     if (error || !data) { box.replaceChildren(el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
     box.replaceChildren(
       el("section", { class: "card" }, cardHead({ title: "Strata models", hint: data.strata_dir }),
-        el("div", { class: "rows" }, ...rows(data.strata, "strata", "Strata has not downloaded a model yet."))),
+        el("div", { class: "rows" }, ...strataRows())),
       el("section", { class: "card" }, cardHead({ title: "Own GGUF files", hint: data.own_dir }),
         el("div", { class: "rows" }, ...rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models."))));
   }
@@ -1694,7 +2140,8 @@ function route() {
   else if (parts[0] === "new") view = newModelPage();
   else if (parts[0] === "logs") view = logsPage();
   else if (parts[0] === "hardware") view = hardwarePage();
-  else view = modelsPage();
+  else if (parts[0] === "configs") view = modelsPage();
+  else view = dashboardPage();
   renderShell();
 }
 
@@ -1829,6 +2276,33 @@ applyTheme(savedTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "
 document.querySelectorAll("[data-icon]").forEach((n) => { n.innerHTML = ICONS[n.dataset.icon]; });
 $("theme").addEventListener("click", (e) => { e.preventDefault(); applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); });
 $("toggle-side").addEventListener("click", () => $("app").classList.toggle("collapsed"));
+
+// Sidebar width: drag its right edge (180 to 480 px), double-click for the default 240 px. Kept in this browser only,
+// like the theme (user, 2026-12-04).
+const SIDE_W = { min: 180, max: 480, normal: 240 };
+function setSideWidth(px, keep) {
+  const w = Math.round(Math.max(SIDE_W.min, Math.min(SIDE_W.max, px)));
+  $("app").style.setProperty("--side-w", `${w}px`);
+  if (keep) try { localStorage.setItem("side-width", String(w)); } catch (e) { /* private mode */ }
+}
+try { const w = Number(localStorage.getItem("side-width")); if (w) setSideWidth(w, false); } catch (e) { /* private mode */ }
+{
+  const grip = $("side-grip");
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("dragging");
+  });
+  grip.addEventListener("pointermove", (e) => { if (grip.hasPointerCapture(e.pointerId)) setSideWidth(e.clientX, false); });
+  grip.addEventListener("pointerup", (e) => {
+    if (grip.hasPointerCapture(e.pointerId)) { grip.releasePointerCapture(e.pointerId); setSideWidth(e.clientX, true); }
+  });
+  grip.addEventListener("lostpointercapture", () => grip.classList.remove("dragging"));
+  grip.addEventListener("dblclick", () => {
+    setSideWidth(SIDE_W.normal, false);
+    try { localStorage.removeItem("side-width"); } catch (e) { /* private mode */ }
+  });
+}
 $("show-key").addEventListener("click", async () => {
   const key = $("key");
   if (!key.classList.contains("hidden")) { key.classList.add("hidden"); $("show-key").textContent = "API key"; return; }

@@ -8,6 +8,8 @@ later) keep every build in one folder, models/<family>, and builds share files t
 picture reader, Inkling-2-Mini's drafter dflash2.safetensors, Strata 0.2.23), so such a folder is listed file by file: one build
 can go while the others and the shared files stay. Files an older Strata wrote stay there (Inkling-2-Mini's 0.2.22 picture
 reader and SQ-20, still used; its old drafters mtp.safetensors and the DSpark GGUF, no longer used); the Models page tells them apart.
+An unfinished download (<file>.part with .part.chunks and .part.src) is one entry of kind "partial" under the name of
+the file it becomes, deleted as a whole. The page groups the files of such a family folder by build (app.js).
 Own GGUF files are the folders in /models. Strata has no delete command, so this module deletes, but only an entry
 it listed itself, never a path from outside, and never while a model runs.
 """
@@ -91,19 +93,64 @@ def _children(folder: Path) -> list[Path]:
         return []
 
 
+# Files Strata writes beside a model file while and after it downloads it (Strata 0.2.24, its chunked download):
+# "<file>.done" when it is complete, "<file>.part" for the unfinished file, "<file>.part.chunks" (the finished pieces)
+# and "<file>.part.src" (URL and etag). Longest first, so ".part.chunks" is not read as ".chunks" after ".part".
+HELPER_SUFFIXES = (".part.chunks", ".part.src", ".done", ".part")
+
+
+def _base_name(name: str) -> str:
+    """The model file a name belongs to: the name without a helper suffix."""
+    for suffix in HELPER_SUFFIXES:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _grouped(folder: Path) -> list[tuple[str, Path | None, list[Path]]]:
+    """The items of a folder by model file: (name, the file or folder itself or None, its helper files)."""
+    groups: dict[str, list[Path]] = {}
+    for child in _children(folder):
+        groups.setdefault(_base_name(child.name), []).append(child)
+    out = []
+    for name, paths in groups.items():
+        main = next((p for p in paths if p.name == name), None)
+        out.append((name, main, [p for p in paths if p is not main]))
+    return out
+
+
+def _partial_entry(folder: Path, name: str, helpers: list[Path]) -> dict:
+    """A download that has not finished: one entry for the .part file and its .chunks and .src, deleted together.
+    Its size is what the files take (a resumed .part file has its full size from the start, so it says nothing
+    about the progress)."""
+    part = next((p for p in helpers if p.name.endswith(".part")), helpers[0])
+    sizes = [_size(p) for p in helpers]
+    return {"name": name, "path": str(part), "kind": "partial", "size_bytes": sum(s for s, _ in sizes),
+            "hard_linked": any(h for _, h in sizes), "link_target": None, "parts": [str(p) for p in helpers]}
+
+
+def _file_entries(folder: Path, prefix: str = "") -> list[dict]:
+    """Entries for the items of a folder: a complete file (its .done mark goes with it), an unfinished download
+    (kind "partial"), or a folder."""
+    out = []
+    for name, main, helpers in _grouped(folder):
+        if main is None:
+            entry = _partial_entry(folder, name, helpers)
+        else:
+            entry = _entry(main, "folder" if main.is_dir() and not main.is_symlink() else "file")
+        out.append({**entry, "name": prefix + name})
+    return out
+
+
 def listing(strata_data: Path, own_root: Path) -> dict:
     """Both lists. `strata_data` is /data/Strata-data, `own_root` is /models."""
     models, packs = strata_data / "models", strata_data / "packs"
     strata = []
-    for path in _children(models):
-        if path.name.endswith((".done", ".part")):
-            continue                                   # marks and unfinished downloads belong to their file
-        if _holds_strata_files(path):
-            for child in _children(path):
-                if not child.name.endswith((".done", ".part")):
-                    strata.append({**_entry(child, "folder" if child.is_dir() else "file"), "name": f"{path.name}/{child.name}"})
+    for entry in _file_entries(models):
+        path = Path(entry["path"])
+        if entry["kind"] == "folder" and _holds_strata_files(path):
+            strata.extend(_file_entries(path, f"{path.name}/"))
             continue
-        entry = _entry(path, "folder" if path.is_dir() else "file")
         pack = packs / path.name.lower()
         if path.is_dir() and pack.is_dir():
             entry["pack"] = str(pack)
@@ -123,7 +170,10 @@ def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
     path = Path(entry["path"])
     if entry in current["own"] and not current["own_writable"]:
         raise FileError(f"{own_root} is mounted read-only, so the web UI cannot delete there. Mount it without :ro, or delete on the host.")
-    if entry["kind"] in ("link", "file"):
+    if entry["kind"] == "partial":
+        for part in entry["parts"]:                    # an unfinished download: the .part file and its helpers
+            Path(part).unlink(missing_ok=True)
+    elif entry["kind"] in ("link", "file"):
         path.unlink()                                  # a link: only the link, never what it points to
         done = path.with_name(path.name + ".done")
         if entry in current["strata"] and done.is_file():

@@ -121,6 +121,7 @@ class WebTest(unittest.TestCase):
         response = conn.getresponse()
         self.assertEqual(response.status, 200)
         self.assertIn("default-src 'self'", response.getheader("Content-Security-Policy"))
+        self.assertIn("img-src 'self' data:", response.getheader("Content-Security-Policy"))
         self.assertIn(b"<title>Strata Supervisor</title>", response.read())
         conn.close()
         self.assertEqual(self.call("GET", "/api/health"), (200, {"ok": True}))

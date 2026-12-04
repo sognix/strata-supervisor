@@ -55,6 +55,29 @@ class ModelFilesTest(unittest.TestCase):
         model_files.delete(str(self.data / "models" / "mmproj.gguf"), self.data, self.own)
         self.assertFalse((self.data / "models" / "mmproj.gguf.done").exists())
 
+    def test_unfinished_download_is_one_entry(self) -> None:
+        folder = self.data / "models" / "inkling-2-mini"
+        folder.mkdir()
+        (folder / "Inkling-2-Mini-SQ-10.strata").write_bytes(b"s" * 40)
+        (folder / "Inkling-2-Mini-SQ-10.strata.done").write_text("ok")
+        (folder / "Vision-v2.strata.part").write_bytes(b"v" * 30)
+        (folder / "Vision-v2.strata.part.chunks").write_text("{}")
+        (folder / "Vision-v2.strata.part.src").write_text("{}")
+        strata = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}
+        self.assertEqual(sorted(n for n in strata if n.startswith("inkling-2-mini/")),
+                         ["inkling-2-mini/Inkling-2-Mini-SQ-10.strata", "inkling-2-mini/Vision-v2.strata"])
+        part = strata["inkling-2-mini/Vision-v2.strata"]
+        self.assertEqual((part["kind"], part["size_bytes"], len(part["parts"])), ("partial", 34, 3))
+        self.assertEqual(strata["inkling-2-mini/Inkling-2-Mini-SQ-10.strata"]["kind"], "file")
+        result = model_files.delete(part["path"], self.data, self.own)
+        self.assertEqual(result["freed_bytes"], 34)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-SQ-10.strata.done"])
+
+    def test_unfinished_loose_file_is_listed(self) -> None:
+        (self.data / "models" / "other.gguf.part").write_bytes(b"o" * 5)
+        strata = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}
+        self.assertEqual(strata["other.gguf"]["kind"], "partial")
+
     def test_link_only_the_link_and_hard_links_free_nothing(self) -> None:
         self.assertEqual(model_files.delete(str(self.own / "link"), self.data, self.own)["freed_bytes"], 0)
         self.assertFalse(os.path.lexists(self.own / "link"))

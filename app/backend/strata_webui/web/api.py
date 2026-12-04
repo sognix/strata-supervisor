@@ -17,7 +17,7 @@ from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
 from ..strata.engine_report import memory_report
-from ..strata import model_files, own_models
+from ..strata import metrics, model_files, own_models
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher
 from ..strata.placeholder import Placeholder
@@ -26,6 +26,7 @@ from . import changelog
 GIB = 1024 ** 3
 
 STATUS_CACHE_S = 2.0
+LIVE_CACHE_S = 1.0
 
 # Strata prints the start of the key in its launch summary ("API key  647ed19ee7••••"). The key is
 # shown only on request (IMPLEMENTATION.md, 5), so that part is hidden in every log the UI serves.
@@ -77,6 +78,7 @@ class AppState:
     _gpu_cache: commands.Cached | None = field(default=None, repr=False)
     _own_cache: commands.Cached | None = field(default=None, repr=False)
     _trained_cache: commands.Cached | None = field(default=None, repr=False)
+    _live_cache: commands.Cached | None = field(default=None, repr=False)
     _identified: dict = field(default_factory=dict, repr=False)     # folder path -> (own_models.folder_key, answer)
     _identify_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -88,6 +90,7 @@ class AppState:
             lambda: own_models.strata_contexts(self.strata_models_dir) if self.strata_models_dir else {}, 60)
         self._own_cache = commands.Cached(lambda: own_models.scan(self.models_root, self.strata_models_dir), 10)
         self._catalog_after_install: float | None = None
+        self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
         self._catalog_cache = commands.Cached(lambda: catalog.model_catalog(self.python_bin, self.strata_bin, self.runner), 600)
 
     # ---- read
@@ -172,6 +175,23 @@ class AppState:
             "versions": versions(),
         }
 
+    def live(self) -> dict:
+        """The dashboard's live card: Strata's /metrics for the loaded model (strata/metrics.py)."""
+        return self._live_cache.get()
+
+    def _live(self) -> dict:
+        model = self._status_cache.get()
+        name = model.get("active")
+        if not name or model.get("state") != "ready" or self.launcher.busy or self.launcher.launch_running():
+            maybe(supervisor_error, None, "live-metrics")
+            return {"name": name, "metrics": None, "error": None}
+        try:
+            data = metrics.fetch(self.report.port, self.report.api_key)
+        except metrics.MetricsError as exc:
+            return {"name": name, "metrics": None, "error": supervisor_error(exc, key="live-metrics")}
+        maybe(supervisor_error, None, "live-metrics")
+        return {"name": name, "metrics": metrics.summary(data), "error": None}
+
     def models(self) -> dict:
         configs = []
         for name in self.store.names():
@@ -220,7 +240,7 @@ class AppState:
         (catalog row `update`, its `old_files`; Inkling-2-Mini's 0.2.22 SQ-20 and picture reader). Such an entry gets
         `update` with the build to run Strata's setup for, and Strata's and our text about it."""
         rows = [r for r in (self._catalog_cache.get().get("rows") or []) if r.get("update") and r.get("installed")]
-        on_disk = {e["name"] for e in entries}
+        on_disk = {e["name"] for e in entries if e["kind"] != "partial"}   # a file still downloading is not used yet
 
         def same_role(name: str, file: str) -> bool:
             return ("vision" in name.lower()) == ("vision" in file.lower()) and not name.startswith("dflash2.")
