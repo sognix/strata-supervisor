@@ -162,7 +162,16 @@ function icon(name) {
 
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const response = await fetch(path, opts);
+  let response;
+  try {
+    response = await fetch(path, opts);
+  } catch (e) {
+    // No answer at all (container stopped, network gone), as opposed to a refusal or a bug in this page: tick()
+    // marks the tab offline only for this.
+    const err = new Error("Strata Supervisor error: the web UI is not reachable.");
+    err.offline = true;
+    throw err;
+  }
   let data = {};
   try { data = await response.json(); } catch (e) { /* empty body */ }
   // The server tags its refusals itself (core/messages.py); a reply without a text is the supervisor's too.
@@ -295,11 +304,12 @@ function loadButton(name, withText) {
   const state = modelState(name);
   if (status && status.model.active === name && state !== "stopped") {
     const label = state === "unloading" ? "Unloading…" : state === "loading" ? "Cancel" : "Unload";
-    return el("button", { class: withText ? "danger big" : "icon", title: label, disabled: state === "unloading",
+    // icon buttons in the colours of the Models page: green play like its update arrow, red stop like its trash (user, 2026-12-05)
+    return el("button", { class: withText ? "danger big" : "icon danger", title: label, disabled: state === "unloading",
       onclick: (e) => { e.stopPropagation(); unloadActive(); } }, icon("stop"), withText ? label : null);
   }
   const cfg = models && (models.configs.find((c) => c.name === name) || {}).config;
-  return el("button", { class: withText ? "primary big" : "icon", title: "Load", disabled: !canLoad() || !cfg,
+  return el("button", { class: withText ? "primary big" : "icon ok", title: "Load", disabled: !canLoad() || !cfg,
     onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? "Load" : null);
 }
 
@@ -349,6 +359,16 @@ function catalogRow(cfg) {
   const rows = models.catalog.rows.filter((r) => r.model && r.model.toLowerCase() === (cfg.model || "").toLowerCase());
   return rows.find((r) => r.family === cfg.family) || (rows.length === 1 ? rows[0] : null);
 }
+
+// Whether a config reads pictures: the picture reader on, and a build that reads pictures (catalog `images`; without
+// a catalog row its setting counts). The chat's picture button and the "pictures" badge next to a config (dashboard,
+// Model configs, the config's header; user, 2026-12-05) use this.
+function seesPictures(cfg) {
+  if (!cfg || !cfg.vision || cfg.vision === "off") return false;
+  const row = catalogRow(cfg);
+  return !row || Boolean(row.images);
+}
+const picturesBadge = (cfg) => (seesPictures(cfg) ? badge("pictures", "plain") : null);
 
 function suggestName(row, context) {
   const model = (row.model || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
@@ -443,8 +463,9 @@ function dashboardPage() {
   let live = null;       // GET /api/live: { name, metrics, error }
   let liveError = null;  // the request itself failed
   const liveBox = el("div");
+  const memBox = el("div");
   const tableBox = el("div", { class: "stack" });
-  box.append(liveBox, tableBox);
+  box.append(liveBox, memBox, tableBox);
 
   async function load() {
     try { files = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
@@ -502,7 +523,10 @@ function dashboardPage() {
         extra,
         onDiskNow === false ? badge("not downloaded yet", "warn") : null,
         kind ? badge(kind, "plain") : null,
-        stateBadge(st));
+        picturesBadge(cfg),
+        stateBadge(st),
+        // far right: load, greyed while another model is loaded; stop (or cancel) only on the loaded one (user, 2026-12-05)
+        loadButton(c.name, false));
     });
     const notes = [
       catalog.error ? el("div", { class: "banner error" }, catalog.error) : null,
@@ -529,9 +553,13 @@ function dashboardPage() {
     if (st === "loading") {
       // the same progress line and bar as the config page's header (progressOf: Strata's download line)
       const prog = progressOf(activeLaunch);
-      liveBox.replaceChildren(card(head, el("div", { style: "display:grid;gap:6px" },
-        el("div", { class: "small muted" }, prog ? prog.text : "Live figures show up when the model is ready."),
-        prog && prog.pct !== null ? meter(prog.pct) : null)));
+      // right of the progress line: the loading config's Logs tab, to watch Strata's output (user, 2026-12-05)
+      const logs = logsButton(name);
+      liveBox.replaceChildren(card(head, el("div", { style: "display:flex;align-items:center;gap:10px" },
+        el("div", { class: "grow", style: "display:grid;gap:6px" },
+          el("div", { class: "small muted" }, prog ? prog.text : "Live figures show up when the model is ready."),
+          prog && prog.pct !== null ? meter(prog.pct) : null),
+        logs)));
       return;
     }
     if (!m) {
@@ -541,6 +569,11 @@ function dashboardPage() {
       return;
     }
     liveBox.replaceChildren(card(head, err ? el("div", { class: "banner error" }, err) : null, liveTiles(m)));
+  }
+
+  // The config's Logs tab, from the loading card and next to "Test chat" (user, 2026-12-05)
+  function logsButton(name) {
+    return el("button", { onclick: () => go(`#/configs/${name}/logs`) }, icon("logs"), "Logs");
   }
 
   function liveTiles(m) {
@@ -579,10 +612,31 @@ function dashboardPage() {
     const t = m.totals;
     const totals = typeof t.requests === "number" ? el("p", { class: "muted small", style: "margin:0" },
       `Since the load: ${num(t.requests)} request${t.requests === 1 ? "" : "s"}, ${num(t.prompt_tokens)} tokens in, ${num(t.output_tokens)} out.`) : null;
-    // bottom right, under the Context tile: the config's test chat (user, 2026-12-04)
+    // bottom right, under the Context tile: the config's test chat (user, 2026-12-04) and its logs
     const chat = el("button", { onclick: () => go(`#/configs/${live.name}/chat`) }, icon("chat"), "Test chat");
     return el("div", { class: "stack" }, el("div", { class: "tiles four" }, phase, speed, queue, context),
-      el("div", { style: "display:flex;align-items:center;gap:10px" }, totals, el("div", { class: "grow" }), chat));
+      el("div", { style: "display:flex;align-items:center;gap:10px" }, totals, el("div", { class: "grow" }), chat, logsButton(live.name)));
+  }
+
+  // Memory in one line (user, 2026-12-05): each card's VRAM, RAM and swap, the same figures as the Hardware page,
+  // from /api/status. The card title opens the Hardware page.
+  function renderMemory() {
+    if (!status) { memBox.replaceChildren(); return; }
+    const gib = (bytes) => (bytes / GIB).toFixed(1);
+    const item = (label, used, total, unit) => el("div", { class: "mem-item", title: `${label}: ${used} of ${total} ${unit} used` },
+      el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, label), el("span", { class: "mono" }, `${used} / ${total} ${unit}`)),
+      meter(Number(total) ? (100 * Number(used)) / Number(total) : 0));
+    const mem = status.memory || {};
+    const items = [
+      ...status.gpus.map((g) => g.vram_total_mib
+        ? item(`${g.index} · ${g.name}`, ((g.vram_used_mib || 0) / 1024).toFixed(1), (g.vram_total_mib / 1024).toFixed(1), "GiB")
+        : el("div", { class: "mem-item" }, el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, `${g.index} · ${g.name}`), "VRAM unknown"))),
+      mem.total ? item("RAM", gib(mem.total - mem.available), gib(mem.total), "GiB") : null,
+      mem.swap_total ? item("Swap", gib(mem.swap_total - mem.swap_free), gib(mem.swap_total), "GiB")
+        : el("div", { class: "mem-item" }, el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, "Swap"), "none")),
+    ].filter(Boolean);
+    memBox.replaceChildren(el("section", { class: "card" },
+      el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Memory"), ...items)));
   }
 
   // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
@@ -591,8 +645,10 @@ function dashboardPage() {
     const now = status ? `${status.model.active}|${status.model.state}|${status.model.launch_running}` : "";
     if (now !== seen) { seen = now; load(); } else render();
     renderLive();
+    renderMemory();
   }
 
+  renderMemory();
   load();
   poll();
   return { update, poll };
@@ -634,6 +690,7 @@ function modelsPage() {
         prog ? el("div", { style: "width:280px;display:grid;gap:4px" },
           el("div", { class: "progress", title: prog.text }, prog.text),
           prog.pct !== null ? meter(prog.pct) : null) : null,
+        picturesBadge(c.config),
         stateBadge(st),
         el("button", { class: "icon", title: "Open", onclick: (e) => { e.stopPropagation(); go(`#/configs/${c.name}`); } }, icon("open")),
         loadButton(c.name, false));
@@ -670,7 +727,7 @@ function modelPage(name, tab) {
   function updateHeader() {
     const st = modelState(name);
     head.replaceWith(head = cardHead({ title: titleOf(entry.config, name), big: true, extra: [
-      el("span", { class: "mono muted" }, name), stateBadge(st), el("div", { class: "grow" }), loadButton(name, true)] }));
+      el("span", { class: "mono muted" }, name), picturesBadge(entry.config), stateBadge(st), el("div", { class: "grow" }), loadButton(name, true)] }));
     const prog = st === "loading" ? progressOf(activeLaunch) : null;
     headProgress.classList.toggle("hidden", !prog);
     if (prog) headProgress.replaceChildren(el("div", { style: "display:grid;gap:6px" },
@@ -907,7 +964,7 @@ function chatTab(body, name, entry) {
   // they are, other formats converted by Strata) and are kept nowhere but in this page's memory.
   const cfg = entry && entry.config;
   const row = cfg && catalogRow(cfg);
-  const canSee = Boolean(cfg && cfg.vision && cfg.vision !== "off" && (!row || row.images));
+  const canSee = seesPictures(cfg);
   let pending = [];  // pictures for the next message: { name, url }
   const thumbs = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
   const picker = el("input", { type: "file", accept: "image/*", multiple: true, class: "hidden" });
@@ -2087,8 +2144,19 @@ function modelFilesPage() {
       const inFolder = entries.filter((e) => e.name.split("/")[0] === folder);
       const builds = rowsOf.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
       if (!builds.length) continue;
+      // A file more than one build downloads is shared, even with a build's name in it: Qwen4's Unsloth GGUF builds
+      // all use the shard "…-UD-Q4_K_XL-00002-of-00002.gguf" (qwen4_family.gguf_files_of), so it must not become the
+      // UD-Q4_K_XL row (shown though that build is not there, and its delete would break the others).
+      const listedBy = new Map();
       for (const row of builds) {
-        const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])].filter((n) => n.includes(row.model));
+        for (const n of new Set([...(row.files || []).map((x) => x.name), ...(row.old_files || [])])) listedBy.set(n, (listedBy.get(n) || 0) + 1);
+      }
+      for (const row of builds) {
+        const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
+          .filter((n) => n.includes(row.model) && listedBy.get(n) === 1);
+        // Qwen4-35B-A3B's Unsloth GGUF builds: setup makes the build's trunk view beside the download (Strata 0.2.27),
+        // so it goes with the build; the expert profile and mtp-rt/ have no build in their name and stay shared.
+        if (row.native === "qwen4" && /^UD-/.test(row.model)) names.push(`trunk40-${row.model}.gguf`);
         const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
         if (!own.length) continue;
         own.forEach((e) => done.add(e));
@@ -2373,6 +2441,28 @@ async function showChangelog(popup) {
   dialog.showModal();
 }
 
+// Tab icon and title while the server does not answer (user, 2026-12-05): the logo with a red "!" (also on the
+// sidebar logo) and "(offline)" after the name, so the name stays readable with many tabs open. The offline icon is
+// built from logo.svg at the start, while the server is there: once it is gone, nothing more can be fetched from it.
+const TAB_TITLE = document.title;
+const TAB_ICON = document.querySelector('link[rel="icon"]');
+const ONLINE_ICON = TAB_ICON.href;
+let offlineIcon = null;
+let tabOffline = false;
+fetch("/logo.svg").then((r) => r.text()).then((svg) => {
+  const badge = '<circle cx="49" cy="15" r="14" fill="#dc2626" stroke="#fff" stroke-width="2"/>'
+    + '<rect x="46.5" y="5.5" width="5" height="12" rx="2.5" fill="#fff"/><circle cx="49" cy="22.5" r="2.8" fill="#fff"/>';
+  offlineIcon = "data:image/svg+xml," + encodeURIComponent(svg.replace("</svg>", badge + "</svg>"));
+  if (tabOffline) setTabOffline(true);
+}).catch(() => { /* no offline icon; the title still says it */ });
+
+function setTabOffline(offline) {
+  tabOffline = offline;
+  document.title = offline ? `${TAB_TITLE} (offline)` : TAB_TITLE;
+  TAB_ICON.href = offline && offlineIcon ? offlineIcon : ONLINE_ICON;
+  document.body.classList.toggle("offline", offline);   // the same "!" on the logo in the sidebar (style.css)
+}
+
 async function tick() {
   try {
     const before = status ? JSON.stringify(status.model) : "";
@@ -2386,8 +2476,10 @@ async function tick() {
     renderShell();
     if (view && view.update) view.update();
     if (view && view.poll) view.poll();
+    if (tabOffline) setTabOffline(false);
   } catch (e) {
     console.error(e);
+    if (e.offline !== tabOffline) setTabOffline(Boolean(e.offline));
     $("top-dot").className = "dot unknown";
     $("top-state").className = "badge unknown";
     $("top-state").textContent = "web UI not reachable";
@@ -2439,7 +2531,18 @@ $("show-key").addEventListener("click", async () => {
   try { key.textContent = (await api("/api/key", {})).api_key || "none"; key.classList.remove("hidden"); $("show-key").textContent = "Hide key"; }
   catch (e) { alert(e.message); }
 });
-document.querySelector('.nav[data-route="configs"]').append(navAction("plus", "New config", () => go("#/new")));
+// The config list under "Model configs" folds with the caret next to the + (user, 2026-12-05); kept per browser like
+// the theme. The entry itself still opens the config list page.
+const foldConfigs = navAction("caret", "", () => setConfigsFolded(!$("model-nav").classList.contains("folded"), true));
+foldConfigs.classList.add("fold");
+function setConfigsFolded(folded, keep) {
+  $("model-nav").classList.toggle("folded", folded);
+  foldConfigs.classList.toggle("folded", folded);
+  foldConfigs.title = folded ? "Show the configs" : "Hide the configs";
+  if (keep) try { localStorage.setItem("configs-folded", folded ? "1" : ""); } catch (e) { /* private mode */ }
+}
+try { setConfigsFolded(localStorage.getItem("configs-folded") === "1", false); } catch (e) { setConfigsFolded(false, false); }
+document.querySelector('.nav[data-route="configs"]').append(navAction("plus", "New config", () => go("#/new")), foldConfigs);
 window.addEventListener("hashchange", route);
 
 (async () => {

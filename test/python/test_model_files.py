@@ -73,6 +73,31 @@ class ModelFilesTest(unittest.TestCase):
         self.assertEqual(result["freed_bytes"], 34)
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Inkling-2-Mini-SQ-10.strata", "Inkling-2-Mini-SQ-10.strata.done"])
 
+    def test_download_in_parts_is_one_entry(self) -> None:
+        # Ling-3.2-Air (Strata 0.2.25): parts fetched one after the other, then joined into <file>.joining.
+        folder = self.data / "models" / "ling-3.2-air"
+        folder.mkdir()
+        (folder / "Ling-3.2-Air-MTP.strata").write_bytes(b"m" * 8)
+        (folder / "Ling-3.2-Air-MTP.strata.done").write_text("ok")
+        name = "Ling-3.2-Air-SQ-96.strata"
+        (folder / f"{name}.part-01").write_bytes(b"a" * 20)
+        (folder / f"{name}.part-02.part").write_bytes(b"b" * 10)
+        (folder / f"{name}.part-02.part.chunks").write_text("{}")
+        (folder / f"{name}.part-02.part.src").write_text("{}")
+        (folder / f"{name}.joining").write_bytes(b"j" * 6)
+        strata = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}
+        self.assertEqual(sorted(n for n in strata if n.startswith("ling-3.2-air/")),
+                         ["ling-3.2-air/Ling-3.2-Air-MTP.strata", f"ling-3.2-air/{name}"])
+        part = strata[f"ling-3.2-air/{name}"]
+        self.assertEqual((part["kind"], part["path"], len(part["parts"])), ("partial", str(folder / name), 5))
+        self.assertEqual(part["size_bytes"], 40)
+        # The next part starts: the entry keeps its path, so a delete clicked before the refresh still finds it.
+        (folder / f"{name}.part-02.part").rename(folder / f"{name}.part-02")
+        (folder / f"{name}.part-03.part").write_bytes(b"c" * 3)
+        result = model_files.delete(part["path"], self.data, self.own)
+        self.assertEqual(result["freed_bytes"], 20 + 10 + 4 + 6 + 3)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Ling-3.2-Air-MTP.strata", "Ling-3.2-Air-MTP.strata.done"])
+
     def test_unfinished_loose_file_is_listed(self) -> None:
         (self.data / "models" / "other.gguf.part").write_bytes(b"o" * 5)
         strata = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}

@@ -58,7 +58,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
-            # img-src data: for the test chat's pictures, which the page reads into data: URLs (app.js, chatTab)
+            # img-src data: for the test chat's pictures, which the page reads into data: URLs (app.js, chatTab), and
+            # for the offline tab icon the page builds from logo.svg (app.js, setTabOffline)
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
         if self.close_connection:

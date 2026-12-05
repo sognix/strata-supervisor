@@ -8,8 +8,8 @@ later) keep every build in one folder, models/<family>, and builds share files t
 picture reader, Inkling-2-Mini's drafter dflash2.safetensors, Strata 0.2.23), so such a folder is listed file by file: one build
 can go while the others and the shared files stay. Files an older Strata wrote stay there (Inkling-2-Mini's 0.2.22 picture
 reader and SQ-20, still used; its old drafters mtp.safetensors and the DSpark GGUF, no longer used); the Models page tells them apart.
-An unfinished download (<file>.part with .part.chunks and .part.src) is one entry of kind "partial" under the name of
-the file it becomes, deleted as a whole. The page groups the files of such a family folder by build (app.js).
+An unfinished download (<file>.part with .part.chunks and .part.src, or the parts of a file fetched in pieces) is one
+entry of kind "partial" under the name of the file it becomes, deleted as a whole. The page groups the files of such a family folder by build (app.js).
 Own GGUF files are the folders in /models. Strata has no delete command, so this module deletes, but only an entry
 it listed itself, never a path from outside, and never while a model runs.
 """
@@ -17,6 +17,7 @@ it listed itself, never a path from outside, and never while a model runs.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -118,13 +119,23 @@ def _children(folder: Path) -> list[Path]:
 # "<file>.done" when it is complete, "<file>.part" for the unfinished file, "<file>.part.chunks" (the finished pieces)
 # and "<file>.part.src" (URL and etag). Longest first, so ".part.chunks" is not read as ".chunks" after ".part".
 HELPER_SUFFIXES = (".part.chunks", ".part.src", ".done", ".part")
+# A file Strata fetches in parts (Ling-3.2-Air, Strata 0.2.25; see files_bytes): "<file>.part-01", "<file>.part-02.part"
+# with its own .chunks/.src while it downloads, and "<file>.joining" while the parts are joined. All belong to <file>.
+_PIECE = re.compile(r"^(.+)\.part-\d+$")
+_JOINING = ".joining"
 
 
 def _base_name(name: str) -> str:
-    """The model file a name belongs to: the name without a helper suffix."""
+    """The model file a name belongs to: the name without a helper suffix and without a part number."""
     for suffix in HELPER_SUFFIXES:
         if name.endswith(suffix) and len(name) > len(suffix):
-            return name[: -len(suffix)]
+            name = name[: -len(suffix)]
+            break
+    piece = _PIECE.match(name)
+    if piece:
+        return piece.group(1)
+    if name.endswith(_JOINING) and len(name) > len(_JOINING):
+        return name[: -len(_JOINING)]
     return name
 
 
@@ -141,12 +152,12 @@ def _grouped(folder: Path) -> list[tuple[str, Path | None, list[Path]]]:
 
 
 def _partial_entry(folder: Path, name: str, helpers: list[Path]) -> dict:
-    """A download that has not finished: one entry for the .part file and its .chunks and .src, deleted together.
-    Its size is what the files take (a resumed .part file has its full size from the start, so it says nothing
-    about the progress)."""
-    part = next((p for p in helpers if p.name.endswith(".part")), helpers[0])
+    """A download that has not finished: one entry for the .part file and its .chunks and .src (for a file fetched in
+    parts: every part and the .joining file), deleted together. Its size is what the files take (a resumed .part file
+    has its full size from the start, so it says nothing about the progress). Its path is the file it becomes, which
+    is not there yet: the part being fetched changes while it runs, and delete() finds the entry by its path."""
     sizes = [_size(p) for p in helpers]
-    return {"name": name, "path": str(part), "kind": "partial", "size_bytes": sum(s for s, _ in sizes),
+    return {"name": name, "path": str(folder / name), "kind": "partial", "size_bytes": sum(s for s, _ in sizes),
             "hard_linked": any(h for _, h in sizes), "link_target": None, "parts": [str(p) for p in helpers]}
 
 

@@ -12,7 +12,7 @@ load or unload them by hand in the browser.
 *Unofficial private project, not affiliated with, endorsed by, or supported by Niko1221 or the Strata
 project.*
 
-![Model configs: one model loaded, another one ready to load](docs/images/model-configs.png)
+![Dashboard: the loaded model with live figures, memory, and every config with a load button](docs/images/dashboard.png)
 
 ## Features
 
@@ -20,7 +20,13 @@ project.*
   of the same model are fine (e.g. different contexts).
 - **Load and unload only by hand.** Nothing loads at container start, nothing loads or swaps by
   itself. Switching models needs no container restart.
-- **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next
+- **Dashboard** as the start page: what the loaded model does right now (phase, speed, queue, context,
+  from Strata's `/metrics`), a line with each graphics card's VRAM, RAM and swap, and every config with
+  a load or stop button. Buttons lead to the test chat and to the logs, also while a model loads.
+- **Test chat** on each config's page: a quick check of the loaded model, with its thinking folded
+  away and the speed under each answer. Configs that read pictures take pictures too (button or
+  paste); they are marked `pictures` wherever configs are listed. Nothing is saved.
+- **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next,
   Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
 - **Multi-GPU through roles** (main, helper, off), passed as `--gpu-roles`. Card numbers come from
@@ -29,7 +35,8 @@ project.*
   from the model files. The budget respects the container's RAM limit.
 - **Plan and Check download** ask Strata what a load would need, without changing anything.
 - **Models page**: Strata's downloads and your own GGUF folders with size and the configs using
-  them; delete with confirmation.
+  them; delete with confirmation. Models that keep all builds in one folder show one row per build
+  and a folded row with the files the builds share; an unfinished download is one entry.
 - **Logs** of the launch, the engine and the supervisor, with the API key hidden.
 - **One port** for the web UI and the API: the UI passes everything under `/v1` on to Strata. A separate
   API port (container port `8080`) is optional; apps that use it talk to Strata directly.
@@ -37,10 +44,18 @@ project.*
   `GET /v1/models` lists nothing.
 - **Light and dark mode**: the UI follows the system setting; **Theme** at the bottom of the sidebar
   switches it, and the browser remembers the choice.
+- **Offline mark**: when the container stops answering, the browser tab shows a red `!` on its icon
+  and "(offline)" after its title, so an old tab is easy to spot.
 
 ## Screenshots
 
-A model config with what Strata reports about it:
+The test chat with a picture:
+
+![Test chat: a picture and a question, the answer with folded thinking and its speed](docs/images/chat.png)
+
+All model configs, and one of them with what Strata reports about it:
+
+![Model configs with load and stop buttons](docs/images/model-configs.png)
 
 ![Model page with settings and memory figures](docs/images/model-page.png)
 
@@ -54,9 +69,9 @@ The downloaded model files, and the start checks, cards and memory of the contai
 
 ![Hardware page with start checks, graphics card and memory](docs/images/hardware-page.png)
 
-The same model page in dark mode:
+The dashboard in dark mode:
 
-![Model page in dark mode](docs/images/model-page-dark.png)
+![Dashboard in dark mode](docs/images/dashboard-dark.png)
 
 ## Requirements
 

@@ -32,6 +32,9 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .brand svg { width: 34px; height: 34px; flex: none; }
 .brand .ring { stroke: var(--logo-fg); } .brand .bar { fill: var(--logo-fg); }
 .brand .stem { stroke: var(--logo-green); } .brand .mid { fill: var(--logo-green); }
+/* The red "!" on the logo while the server does not answer, like the tab icon (app.js, setTabOffline). */
+.brand .offline-badge { display: none; } body.offline .brand .offline-badge { display: inline; }
+.brand .offline-badge .dot { fill: #dc2626; stroke: var(--side); stroke-width: 2; } .brand .offline-badge .mark { fill: #fff; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--text); text-decoration: none; }
 .nav:hover { background: var(--soft); }
 .nav.active { background: var(--soft); font-weight: 600; }
@@ -43,6 +46,8 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .versions { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; padding: 6px 10px 0; font-size: 11px; color: var(--muted); }
 .versions .mono { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subnav { margin: 2px 0 6px 16px; padding-left: 10px; border-left: 1px solid var(--line); }
+.subnav.folded { display: none; }
+.nav[data-route] > .nav-act.fold { margin-left: 0; } .nav-act.fold svg { transition: transform .15s; transform: rotate(90deg); } .nav-act.fold.folded svg { transform: none; }
 .subnav .nav { font-size: 13px; padding: 4px 8px; }
 .subnav .nav span.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .spacer { flex: 1; }
@@ -239,3 +244,11 @@ details.group > .rows > .row { padding-left: 46px; }
 details.group > .rows > .row:first-child { border-top: 1px solid var(--line); }
 details.group > summary .title { font-weight: 600; }
 details.group > summary .sub { color: var(--muted); font-size: 12px; }
+/* Dashboard: memory in one line (app.js, renderMemory); wraps only when the window is too narrow. */
+.card-body.mem-line { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; padding: 12px 18px; }
+.mem-title { font-weight: 650; color: var(--text); text-decoration: none; }
+.mem-title:hover { text-decoration: underline; }
+.mem-item { flex: 1 1 160px; min-width: 0; display: grid; gap: 5px; }
+.mem-h { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.mem-label { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.mem-h .mono { margin-left: auto; font-size: 12px; }
