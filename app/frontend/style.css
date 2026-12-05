@@ -245,10 +245,15 @@ details.group > .rows > .row:first-child { border-top: 1px solid var(--line); }
 details.group > summary .title { font-weight: 600; }
 details.group > summary .sub { color: var(--muted); font-size: 12px; }
 /* Dashboard: memory in one line (app.js, renderMemory); wraps only when the window is too narrow. */
-.card-body.mem-line { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; padding: 12px 18px; }
-.mem-title { font-weight: 650; color: var(--text); text-decoration: none; }
+/* At most three fields in a row, a fourth starts the next row (user, 2026-12-05: two cards + RAM + swap). */
+.card-body.mem-line { display: flex; align-items: flex-start; gap: 22px; padding: 12px 18px; }
+.mem-title { font-weight: 650; color: var(--text); text-decoration: none; padding-top: 6px; }
 .mem-title:hover { text-decoration: underline; }
-.mem-item { flex: 1 1 160px; min-width: 0; display: grid; gap: 5px; }
-.mem-h { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-.mem-label { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.mem-h .mono { margin-left: auto; font-size: 12px; }
+.mem-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 22px; }
+@media (max-width: 1100px) { .mem-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .mem-grid { grid-template-columns: minmax(0, 1fr); } }
+.mem-item { min-width: 0; display: grid; gap: 5px; }
+/* a long card name is cut with "…"; the figures always stay whole */
+.mem-h { display: flex; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.mem-label { flex: 1 1 auto; min-width: 0; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.mem-h .mono { flex: none; font-size: 12px; }

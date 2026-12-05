@@ -636,7 +636,8 @@ function dashboardPage() {
         : el("div", { class: "mem-item" }, el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, "Swap"), "none")),
     ].filter(Boolean);
     memBox.replaceChildren(el("section", { class: "card" },
-      el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Memory"), ...items)));
+      el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Memory"),
+        el("div", { class: "mem-grid" }, ...items))));
   }
 
   // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
