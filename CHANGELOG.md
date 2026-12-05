@@ -3,6 +3,12 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.11] - 2026-12-05
+
+Built on Strata `0.2.27`.
+
+- Improved the layout of the memory section on the dashboard to use a responsive grid, ensuring better alignment and readability on smaller screens.
+
 ## [v1.0.10] - 2026-12-05
 
 Built on Strata `0.2.27`.
