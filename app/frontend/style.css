@@ -19,9 +19,12 @@
 a { color: var(--accent); }
 html, body { margin: 0; height: 100%; }
 body { font: 14px/1.45 "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-.app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.app { --side-w: 240px; display: grid; grid-template-columns: var(--side-w) 1fr; min-height: 100vh; }
 .app.collapsed { grid-template-columns: 0 1fr; }
-.app.collapsed aside { display: none; }
+.app.collapsed aside, .app.collapsed .side-grip { display: none; }
+/* drag handle on the sidebar's right edge: changes its width (app.js, sidebar width) */
+.side-grip { position: fixed; top: 0; left: calc(var(--side-w) - 3px); width: 6px; height: 100vh; cursor: col-resize; z-index: 5; }
+.side-grip:hover, .side-grip.dragging { background: var(--accent-bg); }
 
 /* sidebar */
 aside { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 2px; position: sticky; top: 0; height: 100vh; overflow: auto; }
@@ -29,6 +32,9 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .brand svg { width: 34px; height: 34px; flex: none; }
 .brand .ring { stroke: var(--logo-fg); } .brand .bar { fill: var(--logo-fg); }
 .brand .stem { stroke: var(--logo-green); } .brand .mid { fill: var(--logo-green); }
+/* The red "!" on the logo while the server does not answer, like the tab icon (app.js, setTabOffline). */
+.brand .offline-badge { display: none; } body.offline .brand .offline-badge { display: inline; }
+.brand .offline-badge .dot { fill: #dc2626; stroke: var(--side); stroke-width: 2; } .brand .offline-badge .mark { fill: #fff; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--text); text-decoration: none; }
 .nav:hover { background: var(--soft); }
 .nav.active { background: var(--soft); font-weight: 600; }
@@ -40,6 +46,8 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .versions { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; padding: 6px 10px 0; font-size: 11px; color: var(--muted); }
 .versions .mono { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subnav { margin: 2px 0 6px 16px; padding-left: 10px; border-left: 1px solid var(--line); }
+.subnav.folded { display: none; }
+.nav[data-route] > .nav-act.fold { margin-left: 0; } .nav-act.fold svg { transition: transform .15s; transform: rotate(90deg); } .nav-act.fold.folded svg { transform: none; }
 .subnav .nav { font-size: 13px; padding: 4px 8px; }
 .subnav .nav span.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .spacer { flex: 1; }
@@ -115,6 +123,7 @@ button svg, span[data-icon] svg { width: 16px; height: 16px; display: block; }
 
 /* tiles: RAM modes, cards, hardware facts */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.tiles.four { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .tiles.two { grid-template-columns: repeat(auto-fill, minmax(max(300px, calc(50% - 6px)), 1fr)); }
 .tile { border: 1px solid var(--line); background: var(--field); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 label.tile { cursor: pointer; position: relative; }
@@ -210,3 +219,36 @@ button.icon.updating:disabled { opacity: 1; color: var(--ok); cursor: progress; 
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 button.icon.ok, button.icon.ok:hover:not(:disabled) { color: var(--ok); }
+
+/* test chat (config page, Chat tab) */
+.chat { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-gutter: stable; padding-right: 10px; }
+.msg { padding: 9px 13px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; display: grid; gap: 6px; max-width: 85%; }
+.msg.user { align-self: flex-end; background: var(--accent-bg); }
+.msg.bot { align-self: flex-start; background: var(--field); border: 1px solid var(--line); }
+.msg .think { color: var(--muted); font-size: 12.5px; }
+.msg .think summary { cursor: pointer; }
+.msg img { max-width: 260px; max-height: 200px; border-radius: 8px; display: block; }
+.thumb { position: relative; }
+.thumb img { height: 64px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.thumb button { position: absolute; top: 2px; right: 2px; background: var(--card); padding: 2px; border-radius: 6px; }
+
+/* Models page: a folded group of files inside a list (the files the builds of one family share) */
+.rows > details.group { border-top: 1px solid var(--line); }
+.rows > details.group:first-child { border-top: 0; }
+details.group > summary { display: flex; align-items: center; gap: 12px; padding: 12px 18px; cursor: pointer; list-style: none; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary:hover { background: var(--soft); }
+details.group > summary .caret { color: var(--muted); transition: transform .15s; display: inline-flex; }
+details.group[open] > summary .caret { transform: rotate(90deg); }
+details.group > .rows > .row { padding-left: 46px; }
+details.group > .rows > .row:first-child { border-top: 1px solid var(--line); }
+details.group > summary .title { font-weight: 600; }
+details.group > summary .sub { color: var(--muted); font-size: 12px; }
+/* Dashboard: memory in one line (app.js, renderMemory); wraps only when the window is too narrow. */
+.card-body.mem-line { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; padding: 12px 18px; }
+.mem-title { font-weight: 650; color: var(--text); text-decoration: none; }
+.mem-title:hover { text-decoration: underline; }
+.mem-item { flex: 1 1 160px; min-width: 0; display: grid; gap: 5px; }
+.mem-h { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.mem-label { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.mem-h .mono { margin-left: auto; font-size: 12px; }

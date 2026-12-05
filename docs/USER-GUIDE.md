@@ -13,6 +13,10 @@ options and building are in the [README](../README.md).
   only when you press Load. Nothing loads or swaps by itself.
 - A model's files are **downloaded on its first load**. After that they stay in `/data` and later loads take
   seconds to a minute.
+- The web UI opens on the **Dashboard**. At the top, **Loaded model** shows live what the loaded model does:
+  phase (reading the prompt, thinking, answering), speed in tokens per second, queue, and how much of the context
+  the current or last request uses. Below, every config with its model and whether the model is downloaded yet.
+  A click on a config opens it.
 
 ## 2. Install on Unraid
 
@@ -265,6 +269,13 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
 
 ## 8. Using the model from other programs
 
+- For a quick test without another program: open the loaded config and its **Chat** tab. Type a message and press
+  Enter (Shift+Enter for a new line). The answer streams in; a model's thinking shows as a folded "Thinking" part,
+  and below each answer are the token counts and the speed. **Stop** ends an answer, **New chat** starts over.
+  The chat is not saved: it stays while the page is open and is gone after a reload. It works only for the loaded
+  config; for any other one the tab says so.
+- Pictures: when the config has **Pictures (vision)** on, the Chat tab has a **Picture** button; you can also paste a
+  picture into the message field. The picture goes along with the next message and is not stored anywhere.
 - OpenAI-compatible apps: base URL `http://<server>:8081/v1`, API key from the "API key" button. The model
   name comes from `GET /v1/models`.
 - Anthropic-compatible apps (for example Claude Code): base URL `http://<server>:8081`, same key.
@@ -344,6 +355,11 @@ notes = ""
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
+- Hy4-Flash and Inkling-2-Mini keep all their builds in one folder. There the page shows one row per build and
+  one folded row with the files the builds share (picture reader, drafter, and so on). The trash can on a build
+  deletes only that build's files; shared files are deleted one by one in the folded row. A download that has not
+  finished shows as one entry, "download not finished"; deleting it removes all its pieces, and the next load
+  starts that file again from the beginning.
 
 ## 12. Stopping the container
 

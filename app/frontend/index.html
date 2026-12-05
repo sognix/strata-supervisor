@@ -11,9 +11,10 @@
 <div class="app" id="app">
   <aside>
     <div class="brand">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke-width="4.5" stroke-linecap="round"><path class="ring" d="M22.8 11.3A12 12 0 1 0 41.2 11.3"/><path class="stem" d="M32 4V18"/></g><rect class="bar" x="18" y="37" width="28" height="6" rx="3"/><rect class="mid" x="12" y="46.5" width="40" height="6" rx="3"/><rect class="bar" x="18" y="56" width="28" height="6" rx="3"/></svg>
+      <svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke-width="4.5" stroke-linecap="round"><path class="ring" d="M22.8 11.3A12 12 0 1 0 41.2 11.3"/><path class="stem" d="M32 4V18"/></g><rect class="bar" x="18" y="37" width="28" height="6" rx="3"/><rect class="mid" x="12" y="46.5" width="40" height="6" rx="3"/><rect class="bar" x="18" y="56" width="28" height="6" rx="3"/><g class="offline-badge"><title>web UI not reachable</title><circle class="dot" cx="49" cy="15" r="14"/><rect class="mark" x="46.5" y="5.5" width="5" height="12" rx="2.5"/><circle class="mark" cx="49" cy="22.5" r="2.8"/></g></svg>
       <span>Strata<br>Supervisor</span>
     </div>
+    <a class="nav" href="#/" data-route="dashboard"><span data-icon="dashboard"></span>Dashboard</a>
     <a class="nav" href="#/configs" data-route="configs"><span data-icon="models"></span>Model configs</a>
     <div class="subnav" id="model-nav"></div>
     <a class="nav" href="#/models" data-route="models"><span data-icon="disk"></span>Models</a>
@@ -23,6 +24,7 @@
     <a class="nav" href="#" id="theme"><span data-icon="theme"></span>Theme</a>
     <div class="versions" id="versions"></div>
   </aside>
+  <div class="side-grip" id="side-grip" title="Drag to change the width; double-click for the default"></div>
   <main>
     <div class="topbar">
       <button class="icon" id="toggle-side" title="Toggle sidebar"><span data-icon="sidebar"></span></button>
