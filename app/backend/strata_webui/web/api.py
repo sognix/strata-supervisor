@@ -48,6 +48,23 @@ def versions(env: dict[str, str] | None = None) -> dict:
     }
 
 
+def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
+    """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
+    Qwen4-35B-A3B), and for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on
+    (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
+    out = list(files)
+    if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
+        out = [f for f in out if "-mtp." not in str(f.get("name", "")).lower()]
+    extra = row.get("option_files") or {}
+    ple = extra.get(cfg.ple) if cfg.ple else None
+    if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
+        out = [f for f in out if "-ple-" not in str(f.get("name", "")).lower()] + [ple]
+    loop = extra.get("loop")
+    if cfg.loop == "on" and isinstance(loop, dict) and isinstance(loop.get("bytes"), int):
+        out.append(loop)
+    return out
+
+
 @dataclass
 class AppState:
     """Everything the API needs. Built once by the supervisor."""
@@ -100,11 +117,31 @@ class AppState:
             # `strata runtime status` reports Strata's state; an error there is Strata's (messages.py)
             state.update(state=status.state, error=maybe(strata_error, status.error, "model-state"),
                          phase=status.raw.get("phase"), exit_code=status.raw.get("exit_code"))
-            state["launch_error"] = maybe(strata_error, self.launcher.launch_error(active), "launch")
+            launch_error = self.launcher.launch_error(active)
+            state["launch_error"] = maybe(strata_error, launch_error, "launch")
+            state["launch_info"] = maybe(supervisor_info, self._manual_download_info(active) if launch_error else None,
+                                         "launch-info")
         else:
-            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None)
+            state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_info=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         return state
+
+    def _manual_download_info(self, name: str) -> str | None:
+        """After a failed launch of a build `strata launch` cannot download (Hy4-Flash GGUF, catalog.py
+        manual_download): how to get it anyway. Strata's own refusal stays the error above it."""
+        try:
+            cfg = self.store.load(name)
+        except mc.ConfigError:
+            return None
+        if cfg.model_path:
+            return None
+        rows = self._catalog_cache.get().get("rows") or []
+        row = next((r for r in rows if r.get("family") == cfg.family and r.get("model") == cfg.model), None)
+        if not row or not row.get("manual_download"):
+            return None
+        names = ", ".join(f["name"] for f in row.get("files") or []) or "its files"
+        return (f"Strata's setup cannot download {cfg.family} {cfg.model} from here. Download {names} by hand into a "
+                f"folder under {self.models_root}, then choose that folder as your own model files in this config.")
 
     def _download_size(self, name: str) -> dict | None:
         """While a Strata model loads: how big its folder is now and how big the download is in all.
@@ -135,6 +172,7 @@ class AppState:
             # build's files, the picture reader's only when pictures are on.
             files = [f for f in row["files"] if isinstance(f, dict) and isinstance(f.get("bytes"), int)
                      and (cfg.vision != "off" or "vision" not in str(f.get("name", "")).lower())]
+            files = _with_options(files, row, cfg)
             if not files:
                 return None
             names = [str(f["name"]) for f in files]

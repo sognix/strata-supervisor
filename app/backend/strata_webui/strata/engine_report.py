@@ -45,6 +45,12 @@ PATTERNS = {
     "q36_all_vram": re.compile(r"strata-q36: every routed expert in VRAM \(([\d.]+) GiB\)"),
     # "strata-q36: hybrid experts: 120 of 256 per layer in VRAM (9.30 GiB), all 19.80 GiB in pinned host memory, ..."
     "q36_hybrid": re.compile(r"strata-q36: hybrid experts: \d+ of \d+ per layer in VRAM \(([\d.]+) GiB\), all ([\d.]+) GiB in \S+ host memory"),
+    # Qwen4-35B-A3B's .strata builds on strata-q4-lite (engine/src/q4lite/q4_main.cpp, seen in a local run with Strata 0.2.27):
+    # "experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory (0.00 GiB), ranked by STRP profile; ..."
+    "q4_experts": re.compile(r"^experts: \d+ in VRAM \(([\d.]+) GiB\), \d+ in pinned host memory \(([\d.]+) GiB\)"),
+    # Ling-3.2-Air on strata-ling32 (engine/src/ling32/ling32_main.cpp, seen in a local run with Strata 0.2.27):
+    # "tier store ready: 18.01 GiB on the card, 36.93 GiB pinned, start-up fill 347.5 s"
+    "ling_tiers": re.compile(r"tier store ready: ([\d.]+) GiB on the card, ([\d.]+) GiB pinned"),
 }
 MAX_LOG_BYTES = 16 * 1024 * 1024
 GIB_PER_MIB = 1 / 1024
@@ -95,6 +101,9 @@ def parse(lines: list[str]) -> dict:
             elif key == "q36_all_vram":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = 0.0
+            elif key in ("q4_experts", "ling_tiers"):
+                out["vram_experts_gib"] = float(m.group(1))
+                out["ram_experts_gib"] = float(m.group(2))
             elif key == "q36_hybrid":
                 out["vram_experts_gib"] = float(m.group(1))
                 out["ram_experts_gib"] = float(m.group(2))

@@ -45,9 +45,10 @@ try:
 except Exception:
     own = {}
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later): Tencent Hy4-Flash
-# ("hy4") and Inkling-2-Mini ("inkling"). own_families() marks them with that key. Every build of such a family
-# lives in one folder, models/<family> (Catalog.model_folder, strata_mcp.expected_files).
-NATIVE_KINDS = ("hy4", "inkling")
+# ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25) and Qwen4-35B-A3B ("qwen4",
+# 0.2.26). own_families() marks them with that key. Every build of such a family lives in one folder,
+# models/<family> (Catalog.model_folder, strata_mcp.expected_files).
+NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4")
 def native_kind(family):
     entry = own.get(family) or {}
     return next((k for k in NATIVE_KINDS if entry.get(k)), None)
@@ -57,12 +58,70 @@ def family_module(kind):
         return importlib.import_module("strata_control." + kind + "_family")
     except Exception:
         return None
+def hy4_gguf_build(kind, model):
+    # AngelSlim's Hy4-Flash GGUF builds (Strata 0.2.25, NVIDIA only): `strata launch` does not download them
+    # (strata_cli/launch/cmd.py refuses with its own message), only setup.py or the desktop app does.
+    if kind != "hy4":
+        return False
+    try:
+        from strata_control import hy4_gguf
+        return bool(hy4_gguf.is_build(model))
+    except Exception:
+        return False
+def planned_files(kind, model, nfit):
+    # Qwen4-35B-A3B: Strata's plan for this computer names the files it fetches (strata_mcp.py qwen4_fit_row "files"):
+    # the PLE table is Q8_0 when the RAM holds it, else Q4. Sizes from the family's pins.
+    if kind != "qwen4" or not isinstance(nfit, dict) or not isinstance(nfit.get("files"), list):
+        return None
+    # A build whose engine reads no pictures yet (Strata's own builds on NVIDIA/AMD, qwen4_family.vision_ready) gets
+    # no picture reader: setup leaves it out although the fit row names it (seen with Compact, Strata 0.2.27).
+    mod = family_module(kind)
+    try:
+        pins = {v[0]: v[1] for v in mod.gguf_files(model).values()} if mod.is_gguf_build(model) else {}
+        names = list(nfit["files"])
+        try:
+            if not mod.vision_ready(model, nfit.get("backend")):
+                names = [n for n in names if "vision" not in n.lower()]
+        except Exception:
+            pass
+        return [{"name": n, "bytes": pins.get(n) or mod.size_of(n)} for n in names]
+    except Exception:
+        return None
+def option_files(kind, model):
+    # Qwen4-35B-A3B's .strata builds: the files that follow the form's options (--ple q4|q8, --loop on), so the download
+    # progress can count the right ones (qwen4_family.PLE_FILES, LOOP_FILE).
+    if kind != "qwen4":
+        return None
+    mod = family_module(kind)
+    try:
+        if mod.is_gguf_build(model):
+            return None
+        out = {k.lower(): {"name": n, "bytes": mod.size_of(n)} for k, n in mod.PLE_FILES.items()}
+        out["loop"] = {"name": mod.LOOP_FILE, "bytes": mod.size_of(mod.LOOP_FILE)}
+        return out
+    except Exception:
+        return None
 def native_files(kind, model):
     # The files Strata downloads for one build. Inkling-2-Mini (Strata 0.2.23): the DFlash 2 drafter
     # dflash2.safetensors sits beside every build and is named only with drafter=True (setup.py inkling_fetch_dflash2).
+    # Ling-3.2-Air and Qwen4-35B-A3B: the MTP sidecar is part of the download set (mtp auto is the default).
+    # Qwen4's Unsloth GGUF builds: shard 1, shard 2 (the PLE table) and the picture reader; their drafter is built at
+    # install, not downloaded (qwen4_family.gguf_files_of).
     mod = family_module(kind)
     try:
-        names = mod.files_of(model, True, drafter=True) if kind == "inkling" else mod.files_of(model, True)
+        if hy4_gguf_build(kind, model):
+            from strata_control import hy4_gguf
+            return [{"name": n, "bytes": hy4_gguf.size_of(n)} for n in hy4_gguf.files_of(model, True)]
+        if kind == "qwen4" and mod.is_gguf_build(model):
+            pins = mod.gguf_files(model)
+            return [{"name": n, "bytes": next((v[1] for v in pins.values() if v[0] == n), None)}
+                    for n in mod.gguf_files_of(True, False, model)]
+        if kind == "inkling":
+            names = mod.files_of(model, True, drafter=True)
+        elif kind in ("ling32", "qwen4"):
+            names = mod.files_of(model, True, True)
+        else:
+            names = mod.files_of(model, True)
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
     except Exception:
         return None
@@ -83,19 +142,24 @@ for fam in cat.strata.model_table(hw):
         nfit = size.get(kind) if kind else None  # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
         contexts = context_list(fam.get("family"), size.get("model"))
         old_used, old_unused = native_old_files(kind, size.get("model"))
+        planned = planned_files(kind, size.get("model"), nfit)
         rows.append({
             "family": fam.get("family"), "family_title": fam.get("title"), "model": size.get("model"),
-            "about": size.get("about"), "download_gb": size.get("download_gb"), "experts_gb": size.get("experts_gb"),
+            "about": size.get("about"), "experts_gb": size.get("experts_gb"),
+            "download_gb": (round(sum(f["bytes"] for f in planned) / 1e9, 2) if planned and all(isinstance(f["bytes"], int) for f in planned)
+                            else size.get("download_gb")),
             "memory_gb": size.get("memory_gb"), "installed": bool(size.get("installed")),
             "experimental": bool(size.get("experimental") or fam.get("experimental")), "images": bool(size.get("images")),
             "own_path": bool((own.get(fam.get("family")) or {}).get("own_path")) and not kind,
             "context_fit": fit if isinstance(fit, dict) else None,
             "native": kind, "native_fit": nfit if isinstance(nfit, dict) else None,
-            "files": native_files(kind, size.get("model")) if kind else None,
+            "files": planned or (native_files(kind, size.get("model")) if kind else None),
+            "option_files": option_files(kind, size.get("model")),
             "old_files": old_used, "retired_files": old_unused,
             # Strata 0.2.23: a build it no longer offers is listed only while installed (offered False); an installed
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
+            "manual_download": hy4_gguf_build(kind, size.get("model")),
             "folder": str(fam.get("family") or "") if kind
                 else (families.get(fam.get("family")) or {}).get("tag", "") + str(size.get("model") or ""),
             "contexts": contexts,
