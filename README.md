@@ -21,7 +21,7 @@ project.*
 - **Load and unload only by hand.** Nothing loads at container start, nothing loads or swaps by
   itself. Switching models needs no container restart.
 - **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next
-  Qwen3.6-35B-A3B, Tencent Hy4-Flash and Inkling-2-Mini), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
+  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air and Qwen4-35B-A3B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
 - **Multi-GPU through roles** (main, helper, off), passed as `--gpu-roles`. Card numbers come from
   `nvidia-smi`, never from the code.
@@ -187,6 +187,10 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - Tencent Hy4-Flash and Inkling-2-Mini (Strata 0.2.18 and 0.2.19) run on engines of their own. Since
   Strata 0.2.20 both can use several cards: Hy4-Flash up to 4, Inkling-2-Mini up to 4 NVIDIA or 2 AMD cards.
   Several cards are not tested yet.
+- Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card. Their own
+  settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
+- Hy4-Flash's GGUF builds (NVIDIA only) cannot be downloaded by Strata's launch. Download them by hand and use
+  them as your own GGUF folder.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.
 - Tuning (`--tune`) is not offered.
 
