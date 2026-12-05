@@ -3,6 +3,20 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.10] - 2026-12-05
+
+Built on Strata `0.2.27`.
+
+- Added a Dashboard page as the new start page, showing live model metrics (speed, queue, context usage), a memory overview, and a list of all model configs with their status.
+- Added a Chat tab to each model config, allowing you to test the loaded model directly in the browser, including support for sending images to vision-capable models.
+- Added support for Ling-3.2-Air and Qwen4-35B-A3B models, including their specific settings (thinking, memory tiers, PLE tables, and loop options) in the config form.
+- Improved the Models page to group files by build for native model families, allowing you to delete specific builds while keeping shared files, and to see the progress of unfinished downloads.
+- Added a visual indicator (red exclamation mark) in the browser tab and sidebar when the web UI cannot reach the server.
+- Made the sidebar width adjustable by dragging its right edge; double-click the edge to reset it to the default width.
+- Added a toggle to fold or expand the list of model configs in the sidebar.
+- Updated the download size estimates in the UI to reflect the specific files selected by your configuration options (such as MTP or PLE settings).
+- Added a note in the UI for Hy4-Flash GGUF builds that cannot be downloaded automatically, explaining how to download them manually.
+
 ## [v1.0.9] - 2026-12-02
 
 Built on Strata `0.2.24`.
