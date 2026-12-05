@@ -60,11 +60,32 @@ def folder_bytes(path: Path) -> int:
 
 
 def files_bytes(folder: Path, names: list[str]) -> int:
-    """Bytes of the named files in a folder, with their unfinished parts (a name followed by anything, e.g. .part)."""
+    """Bytes of the named files in a folder, counting what is downloaded so far.
+
+    A whole file counts as it is. Before that: its unfinished download (`<name>.part`), or for a file Strata fetches in
+    parts (Ling-3.2-Air, Strata 0.2.25: `<name>.part-01`, `<name>.part-02.part`, …) the parts, joined one after the other
+    into `<name>.joining`. That file is a copy on the disk, not more download, so it counts only where it is bigger
+    than the finished parts (a part already joined may be gone).
+    """
+    children = {p.name: p for p in _children(folder) if p.is_file()}
     total = 0
-    for path in _children(folder):
-        if path.is_file() and any(path.name == n or path.name.startswith(n + ".") for n in names):
-            total += _size(path)[0]
+    for name in names:
+        if name in children:
+            total += _size(children[name])[0]
+            continue
+        finished = running = 0
+        for other, path in children.items():
+            rest = other[len(name):] if other.startswith(name + ".") else None
+            if rest is None or rest.endswith((".done", ".chunks", ".src")):
+                continue
+            if rest.startswith(".part-") and rest.endswith(".part"):
+                running += _size(path)[0]
+            elif rest.startswith(".part-"):
+                finished += _size(path)[0]
+            elif rest == ".part":
+                running += _size(path)[0]
+        joining = _size(children[name + ".joining"])[0] if name + ".joining" in children else 0
+        total += max(finished, joining) + running
     return total
 
 

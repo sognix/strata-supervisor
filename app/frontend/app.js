@@ -34,14 +34,21 @@ const isOwnPath = (row) => Boolean(row && row.own_path);
 // Hy4-Flash answers one request at a time, Inkling-2-Mini up to 64. Several cards (setup.py, install_hy4_flash and
 // install_inkling2, v0.2.20): Hy4-Flash up to 4 on every backend, Inkling-2-Mini up to 4 on CUDA and 2 elsewhere.
 // Strata keeps the first ones of helpers + main (main last), so more cards than that would cut the main card.
+// Ling-3.2-Air ("ling32", Strata 0.2.25) and Qwen4-35B-A3B ("qwen4", 0.2.26) are such families too: one card (their
+// planners look at the biggest card only, ling32_fit / qwen4_fit), their drafter an MTP sidecar file (`--mtp`, Strata's
+// default auto: the engine decides at the start), Ling one request at a time.
 const nativeKind = (row) => (row && row.native) || null;
+const MTP_SIDECAR = new Set(["ling32", "qwen4"]);
 // KV formats (model_config.OWN_KV_FORMATS). Flash-Next: its four. Inkling-2-Mini and Qwen3.6 (Strata 0.2.21): their own,
 // "" = Strata's default (no --kv). Inkling: fp16 and fp8, on CUDA also k8v8 and k8v4 (elsewhere Strata turns those into
 // fp8); its default since Strata 0.2.24 is fp8 on NVIDIA, fp16 elsewhere. Qwen3.6 and Ornith (own path): fp32 by default; `strata launch --kv` takes fp16 and fp8 of its widths. Hy4-Flash: none (null).
 const FLASH_KV = [["int8", "int8 (default)"], ["k8v4", "k8v4 (23 % less than int8)"], ["q4_0", "q4_0 (about half of int8)"], ["fp16", "fp16 (twice int8)"]];
 function kvChoices(row, backend) {
   const kind = nativeKind(row);
-  if (kind === "hy4") return null;
+  if (kind === "hy4" || kind === "ling32") return null;
+  // Qwen4 (qwen4_family.KV_CHOICES, KV_BACKENDS): int8 by default, fp8 on CUDA only.
+  if (kind === "qwen4") return [["", "Strata's default (int8)"], ["int8", "int8"], ["fp16", "fp16 (twice int8)"], ["k8v4", "k8v4 (less than int8)"],
+    ["q4_0", "q4_0 (about half of int8)"], ...(backend === "cuda" ? [["fp8", "fp8"]] : [])];
   if (kind === "inkling") return [["", "Strata's default (fp8 on NVIDIA, else fp16)"], ["fp16", "fp16"], ["fp8", "fp8 (half of fp16)"],
     ...(backend === "cuda" ? [["k8v8", "k8v8"], ["k8v4", "k8v4"]] : [])];
   if (isOwnPath(row)) return [["", "fp32 (Strata's default)"], ["fp16", "fp16 (half of fp32)"], ["fp8", "fp8 (a quarter of fp32)"]];
@@ -51,9 +58,10 @@ function kvChoices(row, backend) {
 // copy for the prompt attention (2,048 B). --kv narrows the first part.
 const Q36_KV_SHARE = { fp16: 0.5, fp8: 0.25 };
 const Q36_PROMPT_COPY_BYTES = 2048;
-const NATIVE_PARALLEL = { hy4: 1, inkling: 64 };
-const NATIVE_DRAFTER_DEFAULT = { hy4: "on (built into the model file)", inkling: "Strata's choice (measured at the first start)" };
-const nativeCardLimit = (kind, backend) => (kind === "hy4" ? 4 : kind === "inkling" ? (backend === "cuda" ? 4 : 2) : Infinity);
+const NATIVE_PARALLEL = { hy4: 1, inkling: 64, ling32: 1, qwen4: 8 };
+const NATIVE_DRAFTER_DEFAULT = { hy4: "on (built into the model file)", inkling: "Strata's choice (measured at the first start)",
+  ling32: "Strata's choice (auto)", qwen4: "Strata's choice (auto)" };
+const nativeCardLimit = (kind, backend) => (kind === "hy4" ? 4 : kind === "inkling" ? (backend === "cuda" ? 4 : 2) : MTP_SIDECAR.has(kind) ? 1 : Infinity);
 const GB_PER_GIB = GIB / 1e9;
 let idleVramUsed = {};  // VRAM other programs used on each card while no model was loaded (card index -> MiB)
 // Where Strata keeps the models it downloads itself (docs/USER-GUIDE.md, section 4).
@@ -94,7 +102,34 @@ const RAM_MODES = [
 ];
 
 const DEFAULTS = { model: "", family: "", model_path: "", context: "32k", kv: "int8", vision: "off", mtp: "", parallel: 0,
-  gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "" };
+  gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "",
+  thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
+  effort: "", ple: "", loop: "" };
+// Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's choice.
+// "basic" ones sit in section 2, the others in the collapsed Advanced card (CLAUDE.md: the rule for every family).
+const FAMILY_OPTIONS = {
+  ling32: [
+    { name: "thinking", label: "Thinking", basic: true, choices: [["", "Strata's choice (off)"], ["on", "on"], ["off", "off"]],
+      hint: "on: it thinks before it answers (shown as reasoning). A request can still ask the other way." },
+    { name: "tier", label: "Memory tier", choices: [["", "Strata's choice (auto)"], ["A", "A: all in VRAM"], ["B", "B: VRAM + RAM"], ["C", "C: VRAM + RAM + SSD (slow)"]],
+      hint: "where the experts live; auto lets Strata choose from VRAM, RAM and disk" },
+    { name: "ling_vram_budget_gib", label: "VRAM budget", number: [0, 4096], unit: "GiB", hint: "the most of the card the engine may use · 0 = what is free" },
+    { name: "ling_ram_budget_gib", label: "RAM budget", number: [0, 4096], unit: "GiB", hint: "the most RAM the engine may hold · 0 = the available RAM less 6 GiB" },
+    { name: "turbo_ssd", label: "Turbo SSD", choices: [["", "off"], ["on", "on (faster, may change answers)"]],
+      hint: "tier C only: skips a cold expert from the SSD once enough of the routing weight is covered" },
+    { name: "expert_skip", label: "Expert skip", choices: [["", "Strata's choice (as installed)"], ["off", "off"], ["medium", "medium (faster, slightly less exact)"]],
+      hint: "leaves out experts that carry little of a token's weight; about 1 word in 60 differs" },
+    { name: "cpu_coexec", label: "CPU threads for experts", number: [0, 64], unit: "threads", hint: "CPU threads work on the experts not on the card · 0 = off; answers stay the same" },
+  ],
+  qwen4: [
+    { name: "effort", label: "Thinking effort", basic: true, choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "xhigh"]],
+      hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
+    { name: "ple", label: "PLE table", choices: [["", "Strata's choice"], ["q4", "q4 (11.5 GB)"], ["q8", "q8 (21.8 GB, more exact)"]],
+      hint: "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it" },
+    { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
+      hint: "the model goes over its reasoning a second time; Strata's own builds only" },
+  ],
+};
 
 const NAME_PATTERN = /^[a-z][a-z0-9_]*(-[a-z0-9_]+)*$/;
 
@@ -268,12 +303,14 @@ function loadButton(name, withText) {
     onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? "Load" : null);
 }
 
-// ---- Strata's prepared models, grouped like the desktop app (app/host/src/lib/native-catalog.ts, v0.2.20)
+// ---- Strata's prepared models, grouped like the desktop app (app/host/src/lib/native-catalog.ts, v0.2.27)
 
 const VERSION_LABELS = { Q2_0: "Fastest", IQ2_XS: "Compact", IQ3_XXS: "Balanced", IQ3_S: "High quality", IQ1_M: "Coding",
   "Gyro-S": "Smallest", "Gyro-M": "Small memory",
   "SQ-64": "Flagship", "SQ-96": "High quality", "SQ-128": "Highest quality", "SQ-20": "Lossless", "SQ-15": "Flagship", "SQ-10": "Compact",
-  NVFP4: "NVFP4 (Strata’s version)", "NVFP4-NVIDIA": "NVFP4 (NVIDIA’s version)", "NVFP4-QAD": "NVFP4 (NVIDIA, trained for FP4)" };
+  NVFP4: "NVFP4 (Strata’s version)", "NVFP4-NVIDIA": "NVFP4 (NVIDIA’s version)", "NVFP4-QAD": "NVFP4 (NVIDIA, trained for FP4)",
+  // Hy4-Flash GGUF builds by AngelSlim (Strata 0.2.25, NVIDIA only)
+  Q4_K_M_MTP_Q8_0: "Full model", Q4_K_M_MTP_Q8_0_Prune25: "Less RAM" };
 const EDITIONS = { swift: "Swift 1.5", coder: "Coder", unsloth: "Unsloth", gyro: "Gyro" };
 const GROUPS = [
   { id: "qwen3.8", title: "Qwen3.8-Flash-Next" },
@@ -282,6 +319,7 @@ const GROUPS = [
 
 function groupOf(row) {
   const text = `${row.family_title || ""} ${row.family || ""}`;
+  if (row.family === "qwen4-35b-a3b") return { id: row.family, title: row.family_title || row.family };  // also "35B-A3B"
   if (/qwen3[._-]?6|35b[-_]?a3b/i.test(text)) return GROUPS[1];
   if (["qwen", "swift", "coder", "unsloth", "gyro"].includes(row.family) || /qwen3[._-]?8|flash.next/i.test(row.family_title || "")) return GROUPS[0];
   return { id: row.family, title: row.family_title || row.family };
@@ -377,6 +415,7 @@ function renderShell() {
   // Every error text comes tagged from the server: "Strata error:" for Strata's own messages, "Strata Supervisor
   // error:" for the supervisor's (core/messages.py), and is in the log as well.
   if (m.active && m.launch_error) add("error", `${m.launch_error} (${m.active})`);
+  if (m.active && m.launch_info) add("note", m.launch_info);   // under Strata's refusal: how to get a build it cannot download
   if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
   if (run.error && !run.running) add("error", `${run.error} (update of ${run.label})`);
@@ -670,10 +709,14 @@ function overviewTab(body, name, entry) {
     ["Model", titleOf(cfg, name)], ["Version", cfg.model ? mono([cfg.family, cfg.model].filter(Boolean).join(" ")) : "—"],
     ["Own model files", cfg.model_path ? mono(cfg.model_path) : "—"], ["Context", mono(cfg.context)],
     ["KV format", kvText()], ["Pictures", cfg.vision],
-    native ? ["Drafter", cfg.mtp === "off" ? "off" : NATIVE_DRAFTER_DEFAULT[native]] : ["Draft layer", cfg.mtp || "Strata's choice"],
+    MTP_SIDECAR.has(native) ? ["MTP file", cfg.mtp || NATIVE_DRAFTER_DEFAULT[native]]
+      : native ? ["Drafter", cfg.mtp === "off" ? "off" : NATIVE_DRAFTER_DEFAULT[native]] : ["Draft layer", cfg.mtp || "Strata's choice"],
     ["Parallel requests", cfg.parallel || "fit to the cards"], ["Cards", roleText()],
     ["RAM mode", own ? unused.cloneNode(true) : ramModeLabel(cfg)],
-    ["VRAM reserve", own ? unused.cloneNode(true) : reserveText(cfg)], ["Advanced", cfg.extra_set.length ? mono(cfg.extra_set.join(" ")) : "—"],
+    ["VRAM reserve", own ? unused.cloneNode(true) : reserveText(cfg)],
+    // the family's own options (FAMILY_OPTIONS), each with Strata's choice when empty
+    ...(FAMILY_OPTIONS[native] || []).map((o) => [o.label, familyOptionText(o, cfg[o.name])]),
+    ["Advanced", cfg.extra_set.length ? mono(cfg.extra_set.join(" ")) : "—"],
   ]);
   function kvText() {
     const list = kvChoices(row, status && status.checks.backend);
@@ -710,21 +753,28 @@ function overviewTab(body, name, entry) {
       const started = measured && typeof m.started === "string";
       const ssdNow = !started ? "—" : m.native_ssd ? "yes, what fits in neither" : typeof m.native_vram_cap_gib === "number" ? "nothing" : "—";
       // A start with a card limit but no RAM limit: Strata left the RAM tier open (every expert planned on the card).
+      // Ling-3.2-Air and Qwen4-35B-A3B: no limits on the start line; the engine logs where the experts went (engine_report.py)
+      const seen = (x) => (typeof x === "number" ? `experts ${gib(x)}` : null);
       const ramNow = typeof m.native_ram_cap_gib === "number" ? cap(m.native_ram_cap_gib)
-        : started && typeof m.native_vram_cap_gib === "number" ? "no limit set" : "—";
-      const nrows = [["Experts on the card", `≈ ${gib(est.onCards)}`, cap(m.native_vram_cap_gib)],
-        ["Experts in RAM", `≈ ${gib(est.inRam)}`, ramNow],
-        ["Read from the SSD", est.ssd > 0 ? `≈ ${gib(est.ssd)}` : "nothing", ssdNow]];
+        : started && typeof m.native_vram_cap_gib === "number" ? "no limit set" : seen(m.ram_experts_gib) || "—";
+      const what = est.wholeModel ? "Model" : "Experts";
+      const nrows = [[`${what} on the card`, `≈ ${gib(est.onCards)}`, typeof m.native_vram_cap_gib === "number" ? cap(m.native_vram_cap_gib) : seen(m.vram_experts_gib) || "—"],
+        [`${what} in RAM`, `≈ ${gib(est.inRam)}`, ramNow],
+        ["Read from the SSD", est.ssd > 0 ? `≈ ${gib(est.ssd)}` : est.ssdMode ? "a part" : "nothing", ssdNow]];
       if (!measured) memHint.textContent = "Strata's figures";
       memBody.replaceChildren(el("div", { style: "display:grid;grid-template-columns:max-content 1fr 1fr;gap:7px 24px" },
-        el("span"), el("b", { class: "small" }, "Strata's plan"), el("b", { class: "small" }, "Set at the last start"),
+        el("span"), el("b", { class: "small" }, "Strata's plan"), el("b", { class: "small" }, MTP_SIDECAR.has(native) ? "Seen at the last start" : "Set at the last start"),
         ...nrows.flatMap(([k, a, b]) => [el("span", { class: "muted" }, k), el("span", { class: "mono" }, a), el("span", { class: "mono" }, b)])),
-        el("p", { class: "hint", style: "margin:0" }, `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
-          + "and with pictures on. The engine, its buffers and the context cache come on top. "
+        el("p", { class: "hint", style: "margin:0" }, (est.wholeModel
+          ? `What Strata plans for the whole build on this computer (weights, PLE table, context cache), at a context of ${est.contextText}, with the PLE table Strata would choose. `
+          : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
+            + "and with pictures on. The engine, its buffers and the context cache come on top. ")
           + (est.ssd > 0 ? "What does not fit in VRAM and RAM is read from the SSD while the model answers: that is much slower. " : "")
           + (native === "hy4" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. " : "")
-          + "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
-          + "On several cards Strata sets none and the engine places the experts itself."));
+          + (MTP_SIDECAR.has(native)
+            ? "After a load, the right column shows where the engine put the experts, from its log."
+            : "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
+              + "On several cards Strata sets none and the engine places the experts itself.")));
       return;
     }
     const rows = [
@@ -789,6 +839,28 @@ function renderPlan(box, r) {
   if (p.speed) rows.push(["Speed", String(p.speed)]);
   if (p.flags) rows.push(["Strata settings", el("span", { class: "mono" }, String(p.flags))]);
   box.append(facts(rows));
+}
+
+/**
+ * GB a native build downloads with these settings: Strata's file list for this computer, changed by the options the
+ * config sets (no MTP file with mtp off; Qwen4's PLE table and Loop file, catalog.py option_files). Mirrors
+ * _with_options in web/api.py. The catalog's figure for every other row.
+ */
+function downloadGb(row, cfg) {
+  if (!row.native || !Array.isArray(row.files) || !row.files.every((x) => typeof x.bytes === "number")) return row.download_gb;
+  let files = row.files.filter((x) => cfg.vision !== "off" || !/vision/i.test(x.name));
+  if (MTP_SIDECAR.has(row.native) && cfg.mtp === "off") files = files.filter((x) => !/-mtp\./i.test(x.name));
+  const extra = row.option_files || {};
+  if (cfg.ple && extra[cfg.ple]) files = [...files.filter((x) => !/-ple-/i.test(x.name)), extra[cfg.ple]];
+  if (cfg.loop === "on" && extra.loop) files = [...files, extra.loop];
+  return files.reduce((sum, x) => sum + (x.bytes || 0), 0) / 1e9;
+}
+
+/** One family option as the overview shows it: the chosen value, or what an empty one means. */
+function familyOptionText(o, value) {
+  if (o.number) return value ? `${value} ${o.unit}` : o.name === "cpu_coexec" ? "off" : "Strata's choice";
+  const hit = o.choices.find(([v]) => v === (value || ""));
+  return hit ? hit[1] : String(value);
 }
 
 function reserveText(cfg) {
@@ -1036,6 +1108,15 @@ function settingsForm(body, name, entry) {
   const input = (attrs) => el("input", { autocomplete: "off", ...attrs });
   const select = (fname, value, options) => el("select", { name: fname },
     ...options.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+  /** The fields of every family's own options (FAMILY_OPTIONS), basic or advanced; syncOwnPath shows those of the chosen family. */
+  function familyFields(basic) {
+    return Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.filter((o) => Boolean(o.basic) === basic).map((o) => {
+      const control = o.number
+        ? input({ name: o.name, class: "mono", type: "number", min: o.number[0], max: o.number[1], placeholder: o.unit, value: cfg[o.name] || "" })
+        : select(o.name, cfg[o.name] || "", o.choices);
+      return el("label", { class: "f hidden", "data-family-kind": kind }, el("b", {}, o.label), control, el("i", {}, o.hint));
+    }));
+  }
 
   // 1. Model
   const ctx = cat.contexts.length ? cat.contexts.map((t) => (t % 1024 === 0 ? t / 1024 + "k" : String(t))) : ["32k", "64k", "128k", "256k"];
@@ -1077,7 +1158,8 @@ function settingsForm(body, name, entry) {
     el("label", { class: "f" }, el("b", {}, "KV format"), select("kv", cfg.kv, FLASH_KV), kvExplain),
     el("label", { class: "f" }, el("b", {}, "Pictures (vision)"), select("vision", cfg.vision, [["off", "off"], ["on", "on"], ["gpu", "on, reader on the card"], ["cpu", "on, reader on the CPU"]]), visionExplain),
     el("label", { class: "f" }, mtpLabel, select("mtp", cfg.mtp, [["", "Strata's choice"], ["on", "on"], ["off", "off (saves about 1 GB VRAM, slower)"]]), mtpExplain),
-    el("label", { class: "f" }, el("b", {}, "Parallel requests"), input({ name: "parallel", class: "mono", type: "number", min: 0, max: 8, value: cfg.parallel }), parallelExplain)));
+    el("label", { class: "f" }, el("b", {}, "Parallel requests"), input({ name: "parallel", class: "mono", type: "number", min: 0, max: 8, value: cfg.parallel }), parallelExplain),
+    ...familyFields(true)));
 
   // 3. Cards
   const quick = el("div");
@@ -1113,11 +1195,14 @@ function settingsForm(body, name, entry) {
         reserveLaterExplain)),
     ramTiles, ownRamNote, ramHint);
 
-  // 5. Advanced (collapsed)
-  const advanced = el("details", { class: "card", open: Boolean(cfg.extra_set.length || cfg.notes) },
+  // 5. Advanced (collapsed): the family's expert options first, then --set and notes
+  const familyAdvanced = el("div", { class: "fields" }, ...familyFields(false));
+  const familyAdvancedSet = Object.values(FAMILY_OPTIONS).flat().some((o) => !o.basic && cfg[o.name]);
+  const advanced = el("details", { class: "card", open: Boolean(cfg.extra_set.length || cfg.notes || familyAdvancedSet) },
     el("summary", { class: "card-head" }, el("span", { class: "caret" }, icon("caret")), el("h2", {}, "Advanced"),
       el("span", { class: "hint" }, "engine settings (--set) and notes")),
     el("div", { class: "card-body" },
+      familyAdvanced,
       field("Engine settings", el("textarea", { name: "extra_set", class: "mono", placeholder: "prefill=65536" }, cfg.extra_set.join("\n")), "one KEY=VALUE per line, passed as --set"),
       field("Notes", el("textarea", { name: "notes" }, cfg.notes))));
 
@@ -1167,6 +1252,8 @@ function settingsForm(body, name, entry) {
       return "";
     }],
     [f.notes, (v) => v.length > 2000 ? "At most 2000 characters." : ""],
+    ...Object.values(FAMILY_OPTIONS).flat().filter((o) => o.number).map((o) => [f[o.name],
+      (v) => v === "" || whole(v, o.number[0], o.number[1]) ? "" : `Empty, 0 or a whole number up to ${o.number[1]} ${o.unit}.`]),
   ]);
 
   /** Check one field; marks it red with the reason as tooltip, or clears the mark. Returns the reason or "". */
@@ -1190,7 +1277,9 @@ function settingsForm(body, name, entry) {
       [/^vram_reserve_mib/, f.vram_reserve_mib], [/key=value|advanced|set by the form|extra_set/, f.extra_set], [/^notes/, f.notes],
       [/card role|one card the role main|two roles/, gpuTiles], [/^kv /, f.kv], [/^vision /, f.vision], [/^mtp /, f.mtp]];
     const hit = map.find(([re]) => re.test(t));
-    return hit ? hit[1] : null;
+    if (hit) return hit[1];
+    const opt = Object.values(FAMILY_OPTIONS).flat().find((o) => t.startsWith(o.name + " "));
+    return opt ? f[opt.name] : null;
   }
 
   function showError(e) {
@@ -1270,7 +1359,7 @@ function settingsForm(body, name, entry) {
     }
     const row = catalogRow({ model: modelInput.value.trim(), family: familyInput.value.trim() });
     if (row && typeof row.trained_context === "number") return { tokens: row.trained_context, from: "file" };
-    if (row && typeof row.max_context === "number") return { tokens: row.max_context, from: "catalog" };
+    if (row && typeof row.max_context === "number") return { tokens: row.max_context, from: "catalog", installed: Boolean(row.installed) };
     return null;
   }
 
@@ -1280,7 +1369,7 @@ function settingsForm(body, name, entry) {
     const short = (n) => (n % 1048576 === 0 ? `${n / 1048576}M` : n % 1024 === 0 ? `${n / 1024}K` : String(n));
     if (!limit) ctxExplain.textContent = "e.g. 32k, 128k or tokens";
     else if (limit.from === "file") ctxExplain.textContent = `the model was trained for ${short(limit.tokens)} (${limit.tokens.toLocaleString("en")} tokens), says its file`;
-    else ctxExplain.textContent = `Strata offers up to ${short(limit.tokens)} for this model (not downloaded yet)`;
+    else ctxExplain.textContent = `Strata offers up to ${short(limit.tokens)} for this model${limit.installed ? "" : " (not downloaded yet)"}`;
     // More than that is allowed, Strata only warns: yellow, not red.
     const over = limit && !ctxField.classList.contains("invalid") && contextTokens(ctxField.value) > limit.tokens;
     ctxField.classList.toggle("warn-field", Boolean(over));
@@ -1359,7 +1448,7 @@ function settingsForm(body, name, entry) {
     const row = catalogRow({ model: modelInput.value.trim(), family: familyInput.value.trim() });
     const kind = nativeKind(row);
     const own = isOwnPath(row) || Boolean(kind);
-    const single = own && !kind;
+    const single = own && (!kind || MTP_SIDECAR.has(kind));  // Qwen3.6, Ling-3.2-Air, Qwen4-35B-A3B: the main card only
     const key = `${own}|${kind}|${single}`;
     if (key === ownKey) return;
     ownKey = key; ownMode = own; native = kind; oneCard = single;
@@ -1371,6 +1460,7 @@ function settingsForm(body, name, entry) {
     f.kv.disabled = !kvList;
     kvExplain.textContent = !kvList ? "not used: this model's engine keeps its own cache format"
       : kind === "inkling" ? (status && status.checks.backend === "cuda" ? "the engine's context cache" : "fp16 or fp8 on this backend; k8v8 and k8v4 need CUDA")
+      : kind === "qwen4" ? "the context cache of its 10 attention layers" + (status && status.checks.backend === "cuda" ? "" : "; fp8 needs CUDA")
       : own ? "the context cache on the card: fp16 halves it, fp8 quarters it" : "";
     for (const n of [f.vram_reserve_mib, f.vram_reserve_later_mib]) n.disabled = own;
     reserveFirstExplain.textContent = own ? "not used by this model" : "first card in Strata's order · empty = Strata's default";
@@ -1385,17 +1475,25 @@ function settingsForm(body, name, entry) {
     // Pictures: the native engines read them with their own reader, so only on or off.
     for (const o of f.vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = Boolean(kind);
     if (kind && (f.vision.value === "gpu" || f.vision.value === "cpu")) f.vision.value = "on";
-    visionExplain.textContent = kind ? "on downloads the picture reader file with the model" : "";
+    visionExplain.textContent = kind === "qwen4" && row && !/^UD-/.test(row.model)
+      ? "Strata's own builds do not read pictures yet: Strata switches them off (Strata 0.2.27)"
+      : kind ? "on downloads the picture reader file with the model" : "";
     // The drafter (DFly2 for Hy4-Flash in its model file, DFlash 2 for Inkling-2-Mini in a file of its own beside every
-    // build). Strata's default (on for Hy4-Flash, measured for Inkling-2-Mini), or off.
-    mtpLabel.textContent = kind ? "Drafter" : "Draft layer (MTP)";
+    // build). Strata's default (on for Hy4-Flash, measured for Inkling-2-Mini), or off. Ling-3.2-Air and Qwen4-35B-A3B:
+    // the MTP sidecar file, auto (Strata's default: the engine decides at the start), on or off.
+    const sidecar = MTP_SIDECAR.has(kind);
+    mtpLabel.textContent = sidecar ? "MTP file" : kind ? "Drafter" : "Draft layer (MTP)";
     // Inkling: plain "Strata's choice" (the longer text does not fit the field); the note below says it is measured.
-    const mtpText = { "": kind === "hy4" ? NATIVE_DRAFTER_DEFAULT.hy4 : "Strata's choice", on: "on", off: kind ? "off" : "off (saves about 1 GB VRAM, slower)" };
-    for (const o of f.mtp.options) { o.textContent = mtpText[o.value]; if (o.value === "on") o.hidden = o.disabled = Boolean(kind); }
-    if (kind && f.mtp.value === "on") f.mtp.value = "";
+    const mtpText = { "": kind === "hy4" ? NATIVE_DRAFTER_DEFAULT.hy4 : sidecar ? NATIVE_DRAFTER_DEFAULT[kind] : "Strata's choice", on: "on",
+      off: kind ? "off" : "off (saves about 1 GB VRAM, slower)" };
+    for (const o of f.mtp.options) { o.textContent = mtpText[o.value]; if (o.value === "on") o.hidden = o.disabled = Boolean(kind) && !sidecar; }
+    if (kind && !sidecar && f.mtp.value === "on") f.mtp.value = "";
     mtpExplain.textContent = !kind ? "" : kind === "hy4" ? "DFly2, built into the model file"
+      : sidecar ? "a small file in the download that drafts several words per step; the answer stays the same · auto: the engine loads it only where it pays"
       : "DFlash 2, a file Strata downloads with the model (dflash2.safetensors; without it the model runs without a drafter)"
         + " · on only when it is faster on this card (measured once, the first start takes a few minutes longer); off when the layers are split over several NVIDIA cards";
+    // The family's own options: only those of the chosen family are shown and sent (formConfig).
+    for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== kind);
     const top = maxParallel();
     f.parallel.max = top;
     parallelExplain.textContent = top === 1 ? "this model answers one request at a time" : `0 = fit to the cards · up to ${top}`;
@@ -1426,6 +1524,8 @@ function settingsForm(body, name, entry) {
   // cannot be downloaded again. "update" marks an installed file older than the one Strata has now (Inkling-2-Mini:
   // the 0.2.22 SQ-20 or picture reader, inkling_family.has_newer_file), also on a version no longer offered.
   const OLD_VERSION_TEXT = "Strata Supervisor info: Strata no longer offers this version. The files on disk keep working, but they cannot be downloaded again.";
+  // Hy4-Flash's GGUF builds (catalog.py manual_download): `strata launch` refuses to download them.
+  const MANUAL_TEXT = "Strata Supervisor info: Strata's launch cannot download this version. Download its files by hand into a folder under /models and choose that folder under \"GGUF file\".";
   const UPDATE_TEXT = "Strata Supervisor info: Strata has a newer file for this version (the model file or the picture reader). The file on disk keeps working. Get the newer one on the Models page.";
   function lifecycleBadges(row) {
     // "update available" leads to the Models page, where the old file has the update button (DESIGN.md, section 1)
@@ -1438,7 +1538,9 @@ function settingsForm(body, name, entry) {
     if (row.installed) return [badge("on disk", "ok"), ...lifecycleBadges(row).filter(Boolean),
       el("span", { class: "hint" }, "in ", el("span", { class: "mono" }, STRATA_MODELS_DIR),
         row.offered === false ? ". " + OLD_VERSION_TEXT : "", row.update ? (row.offered === false ? " " : ". ") + UPDATE_TEXT : "")];
-    const gb = typeof row.download_gb === "number" ? `${row.download_gb.toFixed(1)} GB` : "size unknown";
+    const dl = downloadGb(row, formConfig());
+    const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";
+    if (row.manual_download) return [badge("manual download", "warn"), el("span", { class: "hint" }, MANUAL_TEXT)];
     return [badge("download", "acc"), el("span", { class: "hint" }, `downloaded at the first load, ${gb}`)];
   }
 
@@ -1459,8 +1561,9 @@ function settingsForm(body, name, entry) {
           row.about ? el("div", { class: "about" }, row.about) : null),
         row.experimental ? badge("experimental", "warn") : null,
         row.images ? badge("pictures") : null,
-        typeof row.download_gb === "number" ? badge(`${row.download_gb.toFixed(1)} GB`, "plain") : null,
+        typeof downloadGb(row, settings) === "number" ? badge(`${downloadGb(row, settings).toFixed(1)} GB`, "plain") : null,
         row.installed ? badge("on disk", "ok") : null,
+        !row.installed && row.manual_download ? el("span", { title: MANUAL_TEXT }, badge("manual download", "warn")) : null,
         ...lifecycleBadges(row),
         fit ? badge(fit.label, fitBadge[fit.level]) : null)),
     ]));
@@ -1505,7 +1608,9 @@ function settingsForm(body, name, entry) {
     }));
     cardsNote.textContent = autoRoles
       ? "Strata's choice: Strata picks the cards and their roles when the model loads. Pick a role on a card to set them yourself."
-      : "This model runs on one card only, the main one. The other cards stay off; as helpers they would take the main card's place, because its engine uses the first card it sees. "
+      : MTP_SIDECAR.has(native)
+        ? "This model runs on one card only, the main one: Strata plans it for one card and keeps whatever does not fit there in RAM (or on the SSD). The other cards stay off."
+        : "This model runs on one card only, the main one. The other cards stay off; as helpers they would take the main card's place, because its engine uses the first card it sees. "
         + "Strata can use a second NVIDIA card for more experts (--peer-device), but in Strata 0.2.22 it then computes on the helper card and leaves the main card as the extra store, so this UI keeps this model on one card until Strata fixes that.";
     cardsNote.classList.toggle("hidden", !autoRoles && (!oneCard || gpus.length < 2));
     // Hy4-Flash and Inkling-2-Mini use only so many cards; Strata drops the last ones, and the main card is last.
@@ -1580,12 +1685,17 @@ function settingsForm(body, name, entry) {
       model: modelInput.value.trim(), family: familyInput.value.trim(), model_path: source === "gguf" ? pathInput.value.trim() : "",
       context: f.context.value.trim(), kv: f.kv.value,
       vision: native && (f.vision.value === "gpu" || f.vision.value === "cpu") ? "on" : f.vision.value,
-      mtp: native && f.mtp.value === "on" ? "" : f.mtp.value,
+      mtp: native && !MTP_SIDECAR.has(native) && f.mtp.value === "on" ? "" : f.mtp.value,
       parallel: Number(f.parallel.value || 0), gpu_roles: status && status.gpus.length ? rolesText() : "",
       ram_mode: mode && !ownMode ? mode.value : "normal",
       ram_budget_gib: mode && !ownMode && mode.value === "budget" ? Number(budgetInput.value || 0) : 0,
       vram_reserve_mib: ownMode ? null : num(f.vram_reserve_mib.value), vram_reserve_later_mib: ownMode ? null : num(f.vram_reserve_later_mib.value),
       extra_set: f.extra_set.value.split("\n").map((x) => x.trim()).filter(Boolean), notes: f.notes.value,
+      // the options of the chosen family; every other family's stay empty (model_config refuses them)
+      ...Object.fromEntries(Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.map((o) => {
+        const raw = kind === native ? f[o.name].value.trim() : "";
+        return [o.name, o.number ? Number(raw || 0) : raw];
+      }))),
     };
   }
 
@@ -1740,7 +1850,11 @@ function nativeEstimate(row) {
   const p = fit.placement;
   if (!p || typeof p.vram_gb !== "number") return null;
   const n = typeof fit.context === "number" ? fit.context : null;
-  return { native: row.native, onCards: p.vram_gb / GB_PER_GIB, inRam: (p.ram_gb || 0) / GB_PER_GIB, ssd: (p.ssd_gb || 0) / GB_PER_GIB,
+  // Qwen4-35B-A3B (strata_mcp.py qwen4_fit_row): what the whole build needs on the card and in RAM, in GiB, and a
+  // mode word ("drive": part is read from the SSD). The others: where the experts go, in GB.
+  const scale = row.native === "qwen4" ? 1 : GB_PER_GIB;
+  return { native: row.native, onCards: p.vram_gb / scale, inRam: (p.ram_gb || 0) / scale, ssd: (p.ssd_gb || 0) / scale,
+    wholeModel: row.native === "qwen4", ssdMode: ["cross_tier_ssd", "drive"].includes(fit.mode),
     mode: fit.mode || "", contextText: n ? (n % 1024 === 0 ? `${n / 1024}K` : String(n)) : "its default" };
 }
 
@@ -1808,10 +1922,12 @@ function fitOf(cfg) {
   const where = `${limits.ram_from === "container" ? "container limit" : "host, no container limit"}`;
   if (est.native) {
     // Strata's verdict (hy4_fit.mode / inkling_fit.mode): nothing, a little or much read from the SSD.
-    const text = `Strata's placement at ${est.contextText}: ${gib(est.onCards)} of experts on the card, ${gib(est.inRam)} in RAM, `
+    const text = est.wholeModel
+      ? `Strata's plan at ${est.contextText}: ${gib(est.onCards)} on the card, ${gib(est.inRam)} in RAM${est.ssdMode ? ", part read from the SSD" : ""}; RAM ${gib(ram)} (${where}).`
+      : `Strata's placement at ${est.contextText}: ${gib(est.onCards)} of experts on the card, ${gib(est.inRam)} in RAM, `
       + `${gib(est.ssd)} read from the SSD; RAM ${gib(ram)} (${where}).`;
     if (est.inRam > ram) return { level: "slow", label: "SSD reads", text: text + " Strata counted more RAM than this container has, so more is read from the SSD." };
-    return est.mode === "cross_tier_ssd" ? { level: "slow", label: "SSD reads", text } : { level: "ok", label: "fits", text };
+    return est.ssdMode ? { level: "slow", label: "SSD reads", text } : { level: "ok", label: "fits", text };
   }
   if (est.ownPath) {
     // No SSD mode on this engine path: the experts that no card holds must fit in RAM (page-locked, swap does not help).
@@ -1896,6 +2012,20 @@ function modelFilesPage() {
       const [folder, file] = entry.name.split("/");
       if (!folder || !file || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
       const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
+      // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
+      // it), and the Loop file is there only with Loop on.
+      // Its Unsloth GGUF builds: setup makes files beside the download (Strata 0.2.27): the build's trunk view
+      // trunk40-<build>.gguf, and for every GGUF build the expert profile and the draft layer folder mtp-rt/.
+      if (row.native === "qwen4" && /^UD-/.test(cfg.model)) {
+        if (file === `trunk40-${cfg.model}.gguf`) return true;
+        if (/^expert-profile-.*\.bin$/.test(file)) return true;
+        if (file === "mtp-rt") return cfg.mtp !== "off";
+      }
+      if (row.native === "qwen4" && !/^UD-/.test(cfg.model)) {
+        if (/-PLE-Q8_0\.gguf$/.test(file)) return cfg.ple !== "q4";
+        if (/-PLE-Q4\.gguf$/.test(file)) return cfg.ple !== "q8";
+        if (/-Loop\.safetensors$/.test(file)) return cfg.loop === "on";
+      }
       if (row.files.some((x) => x.name === file && wanted(x.name))) return true;
       // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20): Strata still runs it, but only
       // while the file of the current name is not there (inkling_family.VISION_FILES, model_file_in).

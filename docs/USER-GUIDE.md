@@ -219,6 +219,41 @@ The form adapts when you pick one:
   Files from older Strata versions: Inkling-2-Mini's old picture reader (`Inkling-2-Mini-Vision.strata`) is still
   used while the new one is not there. The old drafters (`mtp.safetensors`, `dspark-Inkling-2-Mini-Q8_0.gguf`) are
   marked "old drafter, not used since Strata 0.2.23" and can be deleted.
+- **Hy4-Flash GGUF builds** (`Q4_K_M_MTP_Q8_0` "Full model", `Q4_K_M_MTP_Q8_0_Prune25` "Less RAM"; Strata 0.2.25)
+  appear only on a computer with an NVIDIA card. Strata's launch cannot download them: the list marks them "manual
+  download". Loading one shows Strata's error and below it how to get the files by hand. Put them into a folder
+  under `/models` and choose that folder under **GGUF file**. The full build is about 165 GB and needs about 128 GB of RAM.
+
+### inclusionAI Ling-3.2-Air and Qwen4-35B-A3B
+
+Two more models on engine programs of their own (Strata 0.2.25 and 0.2.26). They run on **one card**, the main one;
+what does not fit there stays in RAM (and for Ling also on the SSD). Like Hy4-Flash and Inkling-2-Mini they have no
+RAM modes and no VRAM reserve, pictures are on or off, and all builds of one model are in one folder
+(`/data/Strata-data/models/ling-3.2-air` or `.../qwen4-35b-a3b`).
+
+- **MTP file:** a small extra file that drafts several words per step; the answer stays the same. Strata's choice
+  (auto) lets the engine load it only where it pays; on or off forces it.
+- **Their own settings.** Empty always means Strata's choice. Shown in section 2 ("Run"):
+  - Ling-3.2-Air **Thinking** (on or off; off by default).
+  - Qwen4-35B-A3B **Thinking effort** (off, low, high, xhigh; high by default).
+  A request to the API can still ask for another level.
+  Under **Advanced**:
+  - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
+    in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
+    60 differs), **CPU threads for experts**.
+  - Qwen4-35B-A3B: the **PLE table** (`q4` 11.5 GB or `q8` 21.8 GB, more exact; Strata takes `q8` when your RAM holds
+    it) and **Loop** (the model goes over its reasoning twice: slower, off by default).
+- **Ling-3.2-Air** (`SQ-96`, about 89 GB download) answers one request at a time. With less RAM than the model, part of
+  it is read from the SSD (tier C), which is slow: on a 24 GB card with 45 GB for the container and a USB SSD it gave
+  well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
+  joins, nothing comes over the network, and it needs room for both for a while.
+- **Qwen4-35B-A3B**: Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
+  up to 512K context, plus Unsloth's GGUF builds `UD-Q4_K_XL`, `UD-IQ4_XS` and `UD-IQ3_XXS`, up to 1M. KV format:
+  `int8` (Strata's default), `fp16`, `k8v4`, `q4_0`, and on NVIDIA `fp8`. Strata's own builds do not read pictures
+  yet (Strata switches pictures off and says so in the plan); the GGUF builds do. For a GGUF build Strata makes some
+  files of its own after the download (`trunk40-<version>.gguf`, about as big as the model file, the folder `mtp-rt`
+  and `expert-profile-….bin`); the Models page shows them as used by your config. The first load of a GGUF build
+  takes several minutes.
 
 ## 7. Loading, unloading, switching
 

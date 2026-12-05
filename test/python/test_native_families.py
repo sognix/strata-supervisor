@@ -1,5 +1,5 @@
-"""Tests for the families with .strata files of their own (Hy4-Flash, Inkling-2-Mini; Strata 0.2.18 and later) and the
-temporary Inkling two-card workaround. Run: python3 -m unittest discover -s test/python"""
+"""Tests for the families with .strata files of their own (Hy4-Flash, Inkling-2-Mini, Strata 0.2.18 and later;
+Ling-3.2-Air 0.2.25, Qwen4-35B-A3B 0.2.26). Run: python3 -m unittest discover -s test/python"""
 
 from __future__ import annotations
 
@@ -79,6 +79,88 @@ class NativeFlagsTest(unittest.TestCase):
         self.assertIn("vram-reserve-mib=512", flags)
 
 
+class SidecarFamiliesTest(unittest.TestCase):
+    """Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25, 0.2.26): an MTP sidecar switched with --mtp, options of their own."""
+
+    def test_mtp_is_the_sidecar(self) -> None:
+        for family, model in (("ling-3.2-air", "SQ-96"), ("qwen4-35b-a3b", "Compact")):
+            for mtp in ("auto", "on", "off"):
+                flags = mc.to_flags(cfg(model=model, family=family, mtp=mtp))
+                self.assertEqual(flags[flags.index("--mtp") + 1], mtp)
+                self.assertNotIn("--drafting", flags)
+            self.assertNotIn("--mtp", mc.to_flags(cfg(model=model, family=family)))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-20", family="inkling-2-mini", mtp="auto")   # auto only where Strata takes it
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q2_0", family="qwen", mtp="auto")
+
+    def test_no_flash_next_settings(self) -> None:
+        flags = mc.to_flags(cfg(model="SQ-96", family="ling-3.2-air", kv="int8", ram_mode="budget", ram_budget_gib=20,
+                                vram_reserve_mib=512))
+        self.assertNotIn("--kv", flags)
+        self.assertFalse(any(f.startswith(("vram-reserve", "resident")) for f in flags))
+
+    def test_kv_formats(self) -> None:
+        q4 = lambda kv: mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", kv=kv))  # noqa: E731
+        for kv in ("int8", "fp16", "k8v4", "q4_0", "fp8"):
+            self.assertEqual(q4(kv)[q4(kv).index("--kv") + 1], kv)
+        self.assertNotIn("--kv", q4(""))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Compact", family="qwen4-35b-a3b", kv="k8v8")
+
+    def test_ling_options(self) -> None:
+        flags = mc.to_flags(cfg(model="SQ-96", family="ling-3.2-air", thinking="on", tier="c", ling_vram_budget_gib=20,
+                                ling_ram_budget_gib=40, turbo_ssd="on", expert_skip="medium", cpu_coexec=8))
+        self.assertEqual(flags[flags.index("--context") + 2:],
+                         ["--vision", "off", "--thinking", "on", "--tier", "C", "--vram-budget-gib", "20", "--ram-budget-gib", "40",
+                          "--turbo-ssd", "--expert-skip", "medium", "--cpu-coexec", "8"])
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-96", family="ling-3.2-air", parallel=2)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-96", family="ling-3.2-air", tier="D")
+
+    def test_qwen4_options(self) -> None:
+        flags = mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", effort="low", ple="q8", loop="on"))
+        self.assertEqual(flags[-6:], ["--effort", "low", "--ple", "q8", "--loop", "on"])
+        self.assertNotIn("--effort", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b")))
+
+    def test_options_of_another_family_refused(self) -> None:
+        for values in ({"thinking": "on"}, {"cpu_coexec": 2}, {"effort": "high"}):
+            with self.assertRaises(mc.ConfigError, msg=values):
+                cfg(model="SQ-20", family="inkling-2-mini", **values)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Compact", family="qwen4-35b-a3b", tier="A")
+
+    def test_empty_options_not_written(self) -> None:
+        text = mc.dumps(cfg(model="Q2_0", family="qwen"))
+        for name in ("thinking", "effort", "cpu_coexec", "ling_ram_budget_gib"):
+            self.assertNotIn(name, text)
+        text = mc.dumps(cfg(model="Compact", family="qwen4-35b-a3b", effort="xhigh"))
+        self.assertIn('effort = "xhigh"', text)
+
+
+class OptionFilesTest(unittest.TestCase):
+    """The download progress counts the files this config's options fetch (web/api.py _with_options)."""
+
+    ROW = {"files": [{"name": "Qwen4-35B-A3B-Compact.strata", "bytes": 11}, {"name": "Qwen4-35B-A3B-PLE-Q8_0.gguf", "bytes": 21},
+                     {"name": "Qwen4-35B-A3B-MTP.strata", "bytes": 1}],
+           "option_files": {"q4": {"name": "Qwen4-35B-A3B-PLE-Q4.gguf", "bytes": 12},
+                            "q8": {"name": "Qwen4-35B-A3B-PLE-Q8_0.gguf", "bytes": 21},
+                            "loop": {"name": "Qwen4-35B-A3B-Loop.safetensors", "bytes": 2}}}
+
+    def names(self, **values) -> list[str]:
+        from strata_webui.web import api
+        config = cfg(model="Compact", family="qwen4-35b-a3b", **values)
+        return [f["name"] for f in api._with_options(self.ROW["files"], self.ROW, config)]
+
+    def test_stratas_plan_without_options(self) -> None:
+        self.assertEqual(self.names(), [f["name"] for f in self.ROW["files"]])
+
+    def test_ple_loop_and_mtp_off(self) -> None:
+        self.assertEqual(self.names(ple="q4", loop="on", mtp="off"),
+                         ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q4.gguf", "Qwen4-35B-A3B-Loop.safetensors"])
+
+
 class NativeFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -114,6 +196,25 @@ class NativeFilesTest(unittest.TestCase):
         names = ["Hy4-Flash-SQ-96.strata", "Hy4-Flash-Engram-Q8.strata"]
         self.assertEqual(model_files.files_bytes(self.hy4, names), 9 + 30)
 
+    def test_download_in_parts(self) -> None:
+        # Ling-3.2-Air (Strata 0.2.25): parts, then joined into <name>.joining; the copy does not count twice
+        ling = self.data / "models" / "ling-3.2-air"
+        ling.mkdir()
+        name = "Ling-3.2-Air-SQ-96.strata"
+        (ling / f"{name}.part-01").write_bytes(b"a" * 45)
+        (ling / f"{name}.part-01.done").write_bytes(b"d")
+        (ling / f"{name}.joining").write_bytes(b"j" * 14)       # part 1 is being copied in
+        self.assertEqual(model_files.files_bytes(ling, [name]), 45)
+        (ling / f"{name}.joining").write_bytes(b"j" * 45)
+        (ling / f"{name}.part-01").unlink()                     # joined and gone; part 2 downloads
+        (ling / f"{name}.part-02.part").write_bytes(b"b" * 10)
+        (ling / f"{name}.part-02.part.chunks").write_bytes(b"c" * 3)
+        self.assertEqual(model_files.files_bytes(ling, [name]), 55)
+        (ling / f"{name}.joining").unlink()
+        (ling / f"{name}.part-02.part").unlink()
+        (ling / name).write_bytes(b"x" * 87)                    # whole
+        self.assertEqual(model_files.files_bytes(ling, [name]), 87)
+
     def test_gguf_build_without_strata_file(self) -> None:
         # Inkling-2-Mini's GGUF builds (Strata 0.2.20) with pictures off leave only .gguf files in models/<family>
         ink = self.data / "models" / "inkling-2-mini"
@@ -132,13 +233,22 @@ FAKE_CATALOG = """
 class _Strata:
     def own_families(self):
         return {"qwen36": {"own_path": True}, "hy4-flash": {"own_path": True, "hy4": True},
-                "inkling-2-mini": {"own_path": True, "inkling": True}}
+                "inkling-2-mini": {"own_path": True, "inkling": True}, "ling-3.2-air": {"own_path": True, "ling32": True},
+                "qwen4-35b-a3b": {"own_path": True, "qwen4": True}}
     def model_table(self, hw):
         return [
             {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [{"model": "Q2_0", "download_gb": 70.0}]},
             {"family": "qwen36", "title": "Qwen3.6-35B-A3B", "sizes": [{"model": "UD-Q4_K_XL", "context_fit": {"fixed_gb": 2.0}}]},
             {"family": "hy4-flash", "title": "Tencent Hy4-Flash", "sizes": [{"model": "SQ-64", "download_gb": 130.5,
-                "hy4": {"placement": {"vram_gb": 15.0, "ram_gb": 40.0, "ssd_gb": 1.2}, "mode": "near_resident_ssd", "context": 131072}}]},
+                "hy4": {"placement": {"vram_gb": 15.0, "ram_gb": 40.0, "ssd_gb": 1.2}, "mode": "near_resident_ssd", "context": 131072}},
+                {"model": "Q4_K_M_MTP_Q8_0", "download_gb": 165.0}]},
+            {"family": "ling-3.2-air", "title": "inclusionAI Ling-3.2-Air", "sizes": [{"model": "SQ-96",
+                "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
+            {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact",
+                "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5,
+                          "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
+                                    "Qwen4-35B-A3B-MTP.strata"]}},
+                {"model": "UD-IQ3_XXS", "download_gb": 30.6}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -148,7 +258,8 @@ class Catalog:
         return {}
     def tables(self):
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
-                     "inkling-2-mini": {"tag": "inkling-2-mini-"}}, {}, None)
+                     "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
+                     "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
     def contexts_for(self, family, model=None):
@@ -183,6 +294,46 @@ def size_of(name):
     return FILES.get(name)
 """
 
+# strata_control/hy4_gguf.py, ling32_family.py and qwen4_family.py of Strata 0.2.27 (shortened)
+FAKE_HY4_GGUF = """
+BUILDS = {"Q4_K_M_MTP_Q8_0": {}}
+FILES = {"Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf": (101, "x"), "Hy4-flash-Q4_K_M_MTP_Q8_0-00002-of-00002.gguf": (63, "y"),
+         "mmproj-Hy4-flash-bf16.gguf": (1, "z")}
+def is_build(name):
+    return name in BUILDS
+def files_of(build, vision=True):
+    return ["Hy4-flash-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2)] + (["mmproj-Hy4-flash-bf16.gguf"] if vision else [])
+def size_of(name):
+    return FILES[name][0] if name in FILES else None
+"""
+FAKE_LING32 = """
+FILES = {"Ling-3.2-Air-SQ-96.strata": (85, "a"), "Ling-3.2-Air-Vision.strata": (1, "b"), "Ling-3.2-Air-MTP.strata": (2, "c")}
+def files_of(build=None, vision=True, mtp=True):
+    return ["Ling-3.2-Air-SQ-96.strata"] + (["Ling-3.2-Air-Vision.strata"] if vision else []) + (["Ling-3.2-Air-MTP.strata"] if mtp else [])
+def size_of(name):
+    return FILES[name][0] if name in FILES else None
+"""
+FAKE_QWEN4 = """
+PLE_FILES = {"Q4": "Qwen4-35B-A3B-PLE-Q4.gguf", "Q8": "Qwen4-35B-A3B-PLE-Q8_0.gguf"}
+LOOP_FILE = "Qwen4-35B-A3B-Loop.safetensors"
+FILES = {"Qwen4-35B-A3B-PLE-Q8_0.gguf": (21, "h"), "Qwen4-35B-A3B-Loop.safetensors": (2, "i"), "Qwen4-35B-A3B-Compact.strata": (11, "a"), "Qwen4-35B-A3B-PLE-Q4.gguf": (12, "b"), "Qwen4-35B-A3B-Vision.strata": (1, "c"),
+         "Qwen4-35B-A3B-MTP.strata": (3, "d")}
+def is_gguf_build(build):
+    return str(build).startswith("UD-")
+def vision_ready(build, backend=None):
+    return is_gguf_build(build)
+def gguf_files(build=None):
+    return {"shard1": ("Qwen4-35B-A3B-%s-00001-of-00002.gguf" % build, 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
+            "mmproj": ("mmproj-Qwen4-35B-A3B.gguf", 1, "g")}
+def gguf_files_of(vision=True, mtp=False, build=None):
+    files = gguf_files(build)
+    return [files[r][0] for r in ["shard1", "shard2"] + (["mmproj"] if vision else [])]
+def files_of(build=None, vision=True, mtp=True, ple=None, loop=False):
+    return ["Qwen4-35B-A3B-%s.strata" % build, "Qwen4-35B-A3B-PLE-Q4.gguf"] + (["Qwen4-35B-A3B-Vision.strata"] if vision else []) + (["Qwen4-35B-A3B-MTP.strata"] if mtp else [])
+def size_of(name):
+    return FILES[name][0] if name in FILES else None
+"""
+
 
 class ProbeTest(unittest.TestCase):
     def test_native_rows(self) -> None:
@@ -191,6 +342,8 @@ class ProbeTest(unittest.TestCase):
             for rel, text in (("strata_cli/__init__.py", ""), ("strata_cli/launch/__init__.py", ""),
                               ("strata_cli/launch/catalog.py", FAKE_CATALOG), ("strata_control/__init__.py", ""),
                               ("strata_control/hy4_family.py", FAKE_HY4), ("strata_control/inkling_family.py", FAKE_INKLING),
+                              ("strata_control/hy4_gguf.py", FAKE_HY4_GGUF), ("strata_control/ling32_family.py", FAKE_LING32),
+                              ("strata_control/qwen4_family.py", FAKE_QWEN4),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -198,7 +351,9 @@ class ProbeTest(unittest.TestCase):
                                   capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         all_rows = json.loads(done.stdout)["rows"]
-        rows = {r["family"]: r for r in all_rows}
+        rows: dict = {}
+        for r in all_rows:
+            rows.setdefault(r["family"], r)                    # the first row of each family
         ink = {r["model"]: r for r in all_rows if r["family"] == "inkling-2-mini"}
         self.assertEqual([f["name"] for f in ink["UD-IQ1_S"]["files"]],
                          ["Inkling-2-Mini-UD-IQ1_S.gguf", "Inkling-2-Mini-Vision-v2.strata", "dflash2.safetensors"])
@@ -228,6 +383,32 @@ class ProbeTest(unittest.TestCase):
         self.assertIsNone(rows["qwen"]["files"])
         self.assertEqual(hy4["old_files"], [])                  # only Inkling-2-Mini has renamed files
         self.assertEqual(rows["qwen"]["retired_files"], [])
+        # Hy4-Flash's GGUF builds: their own files, and `strata launch` does not download them
+        hy4_rows = {r["model"]: r for r in all_rows if r["family"] == "hy4-flash"}
+        self.assertFalse(hy4_rows["SQ-64"]["manual_download"])
+        self.assertTrue(hy4_rows["Q4_K_M_MTP_Q8_0"]["manual_download"])
+        self.assertEqual([f["bytes"] for f in hy4_rows["Q4_K_M_MTP_Q8_0"]["files"]], [101, 63, 1])
+        # Ling-3.2-Air and Qwen4-35B-A3B: native, one folder, the MTP sidecar in the download set
+        ling = rows["ling-3.2-air"]
+        self.assertEqual((ling["native"], ling["folder"], ling["own_path"]), ("ling32", "ling-3.2-air", False))
+        self.assertEqual([f["name"] for f in ling["files"]],
+                         ["Ling-3.2-Air-SQ-96.strata", "Ling-3.2-Air-Vision.strata", "Ling-3.2-Air-MTP.strata"])
+        self.assertEqual(ling["native_fit"]["mode"], "cross_tier_ssd")
+        q4 = {r["model"]: r for r in all_rows if r["family"] == "qwen4-35b-a3b"}
+        self.assertEqual(q4["Compact"]["native"], "qwen4")
+        self.assertEqual(q4["Compact"]["folder"], "qwen4-35b-a3b")
+        # Strata's plan for this computer names the files (here the Q8_0 PLE table), less the picture reader its
+        # engine cannot use yet; the download size is theirs
+        self.assertEqual([(f["name"], f["bytes"]) for f in q4["Compact"]["files"]],
+                         [("Qwen4-35B-A3B-Compact.strata", 11), ("Qwen4-35B-A3B-PLE-Q8_0.gguf", 21), ("Qwen4-35B-A3B-MTP.strata", 3)])
+        self.assertEqual(q4["Compact"]["download_gb"], 0.0)  # 35 bytes in the fake
+        self.assertEqual(q4["UD-IQ3_XXS"]["download_gb"], 30.6)
+        self.assertEqual(q4["Compact"]["option_files"]["q8"], {"name": "Qwen4-35B-A3B-PLE-Q8_0.gguf", "bytes": 21})
+        self.assertEqual(q4["Compact"]["option_files"]["loop"]["bytes"], 2)
+        self.assertIsNone(q4["UD-IQ3_XXS"]["option_files"])
+        self.assertEqual([(f["name"], f["bytes"]) for f in q4["UD-IQ3_XXS"]["files"]],
+                         [("Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", 17), ("Qwen4-35B-A3B-00002-of-00002.gguf", 7),
+                          ("mmproj-Qwen4-35B-A3B.gguf", 1)])
 
 
 if __name__ == "__main__":

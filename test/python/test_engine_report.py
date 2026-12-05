@@ -72,6 +72,13 @@ class EngineReportTest(unittest.TestCase):
         all_vram = engine_report.parse(["strata-q36: every routed expert in VRAM (19.80 GiB) in 4.1 s"])
         self.assertEqual(all_vram, {"vram_experts_gib": 19.8, "ram_experts_gib": 0.0})
 
+    def test_qwen4_and_ling_lines(self) -> None:
+        # strata-q4-lite: the line of a local run (Strata 0.2.27, Qwen4 Compact); strata-ling32: worded as its source prints it
+        q4 = engine_report.parse(["experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory (0.00 GiB), ranked by STRP profile; card free before 20.17 GiB (elastic)"])
+        self.assertEqual(q4, {"vram_experts_gib": 8.0, "ram_experts_gib": 0.0})
+        ling = engine_report.parse(["tier store ready: 17.20 GiB on the card, 38.50 GiB pinned, start-up fill 12.3 s"])
+        self.assertEqual(ling, {"vram_experts_gib": 17.2, "ram_experts_gib": 38.5})
+
     def test_no_run_or_no_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "m.engine.log"

@@ -178,6 +178,19 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("k" * 24, json.dumps(body))
 
+    def test_manual_download_info(self) -> None:
+        # A Hy4-Flash GGUF build (catalog.py manual_download): after Strata's refusal the page gets how to get it by hand
+        self.assertEqual(self.call("POST", "/api/models/hg", {"model": "Q4_K_M_MTP_Q8_0", "family": "hy4-flash"})[0], 200)
+        self.assertEqual(self.call("POST", "/api/models/sq", {"model": "SQ-64", "family": "hy4-flash"})[0], 200)
+        rows = [{"family": "hy4-flash", "model": "Q4_K_M_MTP_Q8_0", "manual_download": True,
+                 "files": [{"name": "Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf"}]},
+                {"family": "hy4-flash", "model": "SQ-64", "manual_download": False}]
+        self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
+        info = self.app._manual_download_info("hg")
+        self.assertIn("Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf", info)
+        self.assertIn(str(self.app.models_root), info)
+        self.assertIsNone(self.app._manual_download_info("sq"))
+
     def test_load_and_unload(self) -> None:
         self.assertEqual(self.call("POST", "/api/models/m1", {"model": "Q2_0", "context": "64k"})[0], 200)
         self.assertEqual(self.call("POST", "/api/models/m1/load", {})[0], 202)

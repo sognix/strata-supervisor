@@ -25,15 +25,19 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # fp8 and fp4, but `strata launch --kv` accepts only fp16 and fp8 of them (settings.py KV_MODES; runner.py passes those on
 # for arch qwen35moe). Ornith-1.5-35B-A3B (Strata 0.2.23, #7134) is the same architecture on the same engine path,
 # so the same two. Inkling-2-Mini's default since Strata 0.2.24 is "auto": fp8 on NVIDIA cards, fp16 elsewhere. Hy4-Flash: none. A Flash-Next value left in such a file (int8, the old default) also means Strata's
-# default: it is accepted and not passed on.
+# default: it is accepted and not passed on. Qwen4-35B-A3B (Strata 0.2.26): int8 (its default), fp16, k8v4, q4_0, and fp8
+# on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
+# (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4).
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
     "ornith": ("fp16", "fp8"),
     "hy4-flash": (),
+    "qwen4-35b-a3b": ("int8", "fp16", "k8v4", "q4_0", "fp8"),
+    "ling-3.2-air": (),
 }
 VISION_MODES = ("off", "on", "gpu", "cpu")
-MTP_MODES = ("", "on", "off")
+MTP_MODES = ("", "on", "off", "auto")
 ROLES = ("main", "helper", "off")
 RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 
@@ -42,9 +46,32 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # they do not know (serve/hy4_kind.py), so to_flags() leaves those out. Pictures are on or off, and the drafter
 # is switched off with `--drafting off` (without it Hy4-Flash drafts, Inkling-2-Mini measures first, Strata 0.2.21;
 # Inkling-2-Mini's drafter is DFlash 2 since Strata 0.2.23).
-NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini"})
-# Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64}
+# Ling-3.2-Air (Strata 0.2.25) and Qwen4-35B-A3B (0.2.26) are such families too, but their drafter is an MTP sidecar
+# file switched with `--mtp auto|on|off` (auto, the default, lets the engine decide at the start; runner.py reads
+# s.mtp for them, not --drafting).
+NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b"})
+LING = "ling-3.2-air"
+QWEN4 = "qwen4-35b-a3b"
+MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
+# Inkling-2-Mini serves 1 to 64 requests at once (strata_control/inkling_fit.py, MAX_PARALLEL); Ling-3.2-Air one
+# (strata_cli/launch/settings.py max_parallel); the others up to 8.
+MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1}
+
+# Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
+# choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
+# --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --ple, --loop.
+THINKING_MODES = ("", "on", "off")
+TIER_MODES = ("", "A", "B", "C")
+TURBO_SSD_MODES = ("", "on")
+EXPERT_SKIP_MODES = ("", "off", "medium")
+EFFORT_MODES = ("", "off", "low", "high", "xhigh")
+PLE_MODES = ("", "q4", "q8")
+LOOP_MODES = ("", "on", "off")
+FAMILY_OPTIONS = {
+    LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
+    QWEN4: ("effort", "ple", "loop"),
+}
+FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B"}
 DEFAULT_MAX_PARALLEL = 8
 
 MODEL_SIZE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")
@@ -80,6 +107,18 @@ class ModelConfig:
     vram_reserve_later_mib: int | None = None
     extra_set: list[str] = field(default_factory=list)
     notes: str = ""
+    # Ling-3.2-Air only (FAMILY_OPTIONS)
+    thinking: str = ""
+    tier: str = ""
+    ling_vram_budget_gib: int = 0
+    ling_ram_budget_gib: int = 0
+    turbo_ssd: str = ""
+    expert_skip: str = ""
+    cpu_coexec: int = 0
+    # Qwen4-35B-A3B only
+    effort: str = ""
+    ple: str = ""
+    loop: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -106,12 +145,13 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 
 
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
-    for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes"):
+    for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
+                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "ple", "loop"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
         setattr(cfg, name, value.strip() if name != "notes" else value)
-    for name in ("parallel", "ram_budget_gib"):
+    for name in ("parallel", "ram_budget_gib", "ling_vram_budget_gib", "ling_ram_budget_gib", "cpu_coexec"):
         if not _is_int(getattr(cfg, name)):
             raise ConfigError(f"{name} must be a whole number.")
     for name in ("vram_reserve_mib", "vram_reserve_later_mib"):
@@ -133,6 +173,9 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     _one_of("kv", cfg.kv, KV_FORMATS if own_kv is None else ("",) + own_kv + KV_FORMATS)
     _one_of("vision", cfg.vision, VISION_MODES)
     _one_of("mtp", cfg.mtp, MTP_MODES)
+    if cfg.mtp == "auto" and cfg.family not in MTP_SIDECAR_FAMILIES:
+        raise ConfigError("mtp 'auto' is only for Ling-3.2-Air and Qwen4-35B-A3B; leave it empty for Strata's choice.")
+    _family_options(cfg)
     _one_of("ram_mode", cfg.ram_mode, RAM_MODES)
     top = MAX_PARALLEL.get(cfg.family, DEFAULT_MAX_PARALLEL)
     if not 0 <= cfg.parallel <= top:
@@ -160,6 +203,29 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
             raise ConfigError(f"{key} is set by the form or the launcher, not in the advanced list.")
     if len(cfg.notes) > MAX_NOTES:
         raise ConfigError(f"Notes are limited to {MAX_NOTES} characters.")
+
+
+def _family_options(cfg: ModelConfig) -> None:
+    """The options of one family: valid values, and empty for every other family."""
+    _one_of("thinking", cfg.thinking, THINKING_MODES)
+    cfg.tier = cfg.tier.upper()
+    _one_of("tier", cfg.tier, TIER_MODES)
+    _one_of("turbo_ssd", cfg.turbo_ssd, TURBO_SSD_MODES)
+    _one_of("expert_skip", cfg.expert_skip, EXPERT_SKIP_MODES)
+    _one_of("effort", cfg.effort, EFFORT_MODES)
+    _one_of("ple", cfg.ple, PLE_MODES)
+    _one_of("loop", cfg.loop, LOOP_MODES)
+    for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
+        if not 0 <= getattr(cfg, name) <= 4096:
+            raise ConfigError(f"{name} must be 0 (Strata's choice) or 1 to 4096 GiB.")
+    if not 0 <= cfg.cpu_coexec <= 64:
+        raise ConfigError("cpu_coexec must be 0 (off) or 1 to 64 threads.")
+    for family, names in FAMILY_OPTIONS.items():
+        if cfg.family == family:
+            continue
+        for name in names:
+            if getattr(cfg, name):
+                raise ConfigError(f"{name} is only for {FAMILY_TITLES[family]}; leave it empty for this model.")
 
 
 def _is_int(value: object) -> bool:
@@ -221,7 +287,10 @@ def to_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.kv in own_kv:
         flags += ["--kv", cfg.kv]  # else Strata's default for this family
     flags += ["--vision", cfg.vision]  # always explicit, the defaults disagree (IMPLEMENTATION.md, 5.11)
-    if native and cfg.mtp == "off":
+    if cfg.family in MTP_SIDECAR_FAMILIES:
+        if cfg.mtp:
+            flags += ["--mtp", cfg.mtp]  # the MTP sidecar file; else Strata's default (auto)
+    elif native and cfg.mtp == "off":
         flags += ["--drafting", "off"]  # the drafter (DFly2, DFlash 2); else Strata's default (inkling_kind.wants_drafter)
     elif cfg.mtp and not native:
         flags += ["--mtp", cfg.mtp]
@@ -240,8 +309,37 @@ def to_flags(cfg: ModelConfig) -> list[str]:
             flags += ["--set", f"vram-reserve-mib={cfg.vram_reserve_mib}"]
         if cfg.vram_reserve_later_mib is not None:
             flags += ["--set", f"vram-reserve-later-mib={cfg.vram_reserve_later_mib}"]
+    flags += _family_flags(cfg)
     for entry in cfg.extra_set:
         flags += ["--set", entry]
+    return flags
+
+
+def _family_flags(cfg: ModelConfig) -> list[str]:
+    """Ling-3.2-Air's and Qwen4-35B-A3B's own `strata launch` flags; nothing for an empty option."""
+    flags: list[str] = []
+    if cfg.family == LING:
+        if cfg.thinking:
+            flags += ["--thinking", cfg.thinking]
+        if cfg.tier:
+            flags += ["--tier", cfg.tier]
+        if cfg.ling_vram_budget_gib:
+            flags += ["--vram-budget-gib", str(cfg.ling_vram_budget_gib)]
+        if cfg.ling_ram_budget_gib:
+            flags += ["--ram-budget-gib", str(cfg.ling_ram_budget_gib)]
+        if cfg.turbo_ssd == "on":
+            flags += ["--turbo-ssd"]
+        if cfg.expert_skip:
+            flags += ["--expert-skip", cfg.expert_skip]
+        if cfg.cpu_coexec:
+            flags += ["--cpu-coexec", str(cfg.cpu_coexec)]
+    elif cfg.family == QWEN4:
+        if cfg.effort:
+            flags += ["--effort", cfg.effort]
+        if cfg.ple:
+            flags += ["--ple", cfg.ple]
+        if cfg.loop:
+            flags += ["--loop", cfg.loop]
     return flags
 
 
@@ -249,11 +347,13 @@ def to_flags(cfg: ModelConfig) -> list[str]:
 
 
 def dumps(cfg: ModelConfig) -> str:
-    """Flat TOML: strings, integers and one list of strings. Unset optional values are left out."""
+    """Flat TOML: strings, integers and one list of strings. Unset optional values are left out, and so are the
+    options of one family (FAMILY_OPTIONS) while they are empty, so other configs' files do not grow."""
+    family_only = {n for names in FAMILY_OPTIONS.values() for n in names}
     lines = ["# Strata web UI settings for one model. Edit by hand or in the web UI; reload the page after a change."]
     for f in fields(ModelConfig):
         value = getattr(cfg, f.name)
-        if value is None:
+        if value is None or (f.name in family_only and not value):
             continue
         lines.append(f"{f.name} = {_toml_value(value)}")
     return "\n".join(lines) + "\n"
