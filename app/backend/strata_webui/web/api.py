@@ -107,12 +107,14 @@ class AppState:
             lambda: own_models.strata_contexts(self.strata_models_dir) if self.strata_models_dir else {}, 60)
         self._own_cache = commands.Cached(lambda: own_models.scan(self.models_root, self.strata_models_dir), 10)
         self._catalog_after_install: float | None = None
+        self._catalog_after_launch: float | None = None
         self._live_cache = commands.Cached(self._live, LIVE_CACHE_S)  # one /metrics read per second, not per tab
         self._catalog_cache = commands.Cached(lambda: catalog.model_catalog(self.python_bin, self.strata_bin, self.runner), 600)
 
     # ---- read
 
     def _model_state(self) -> dict:
+        self._after_launch()
         active = self.launcher.active
         state: dict = {"active": active, "launch_running": self.launcher.launch_running(), "busy": self.launcher.busy}
         if active:
@@ -128,6 +130,18 @@ class AppState:
             state.update(state="stopped", error=None, phase=None, exit_code=None, launch_error=None, launch_info=None)
         state["download"] = self._download_size(active) if active and state["launch_running"] else None
         return state
+
+    def _after_launch(self) -> None:
+        """A finished `strata launch` may have downloaded the model and written Strata's run settings again, which
+        is what Strata's "installed" follows: Strata's list and the trained contexts are read again at the next use.
+        Runs in the same status read that first reports the launch as ended, so the page's reload of /api/models
+        after that change gets the new list (FUTURE-IMPL bug "not downloaded yet", 2026-12-06)."""
+        last = self.launcher.last_launch()
+        if last is None or last[2] or self._catalog_after_launch == last[1]:
+            return
+        self._catalog_after_launch = last[1]
+        self._catalog_cache.invalidate()
+        self._trained_cache.invalidate()
 
     def _manual_download_info(self, name: str) -> str | None:
         """After a failed launch of a build `strata launch` cannot download (Hy4-Flash GGUF, catalog.py

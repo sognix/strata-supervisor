@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.12] - 2026-12-06
+
+Built on Strata `0.2.28`.
+
+- Qwen4-35B-A3B models now support up to 64 parallel requests on NVIDIA and AMD builds with the latest engine, whereas older builds remain limited to one request at a time.
+- The dashboard and model settings now correctly indicate whether a specific Qwen4-35B-A3B build can process images, based on the installed engine version.
+- Fixed an issue where the model list did not update immediately after a launch finished, ensuring newly downloaded models appear in the catalog right away.
+- The dashboard now shows a model as "on disk" if its files are present, even if Strata's internal "installed" status is temporarily out of sync.
+- Added screenshots to the Unraid template for the dashboard, chat, model configs, model page, and settings.
+
 ## [v1.0.11] - 2026-12-05
 
 Built on Strata `0.2.27`.

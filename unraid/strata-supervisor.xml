@@ -22,7 +22,15 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.11&#xD;
+  <Changes>### v1.0.12&#xD;
+- Qwen4-35B-A3B models now support up to 64 parallel requests on NVIDIA and AMD builds with the latest engine, whereas older builds remain limited to one request at a time.&#xD;
+- The dashboard and model settings now correctly indicate whether a specific Qwen4-35B-A3B build can process images, based on the installed engine version.&#xD;
+- Fixed an issue where the model list did not update immediately after a launch finished, ensuring newly downloaded models appear in the catalog right away.&#xD;
+- The dashboard now shows a model as "on disk" if its files are present, even if Strata's internal "installed" status is temporarily out of sync.&#xD;
+- Added screenshots to the Unraid template for the dashboard, chat, model configs, model page, and settings.&#xD;
+- Built on Strata 0.2.28.&#xD;
+&#xD;
+### v1.0.11&#xD;
 - Improved the layout of the memory section on the dashboard to use a responsive grid, ensuring better alignment and readability on smaller screens.&#xD;
 - Built on Strata 0.2.27.&#xD;
 &#xD;
@@ -115,6 +123,11 @@ Unofficial private project, not affiliated with the Strata project.</Overview>
   <WebUI>http://[IP]:[PORT:8081]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/sognix/strata-supervisor/main/unraid/strata-supervisor.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/sognix/strata-supervisor/main/unraid/strata-supervisor.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/sognix/strata-supervisor/main/docs/images/dashboard.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/sognix/strata-supervisor/main/docs/images/chat.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/sognix/strata-supervisor/main/docs/images/model-configs.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/sognix/strata-supervisor/main/docs/images/model-page.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/sognix/strata-supervisor/main/docs/images/settings-cards-ram.png</Screenshot>
   <ExtraParams>--gpus all --ulimit memlock=-1:-1 --shm-size 2g</ExtraParams>
   <PostArgs/>
   <CPUset/>

@@ -189,6 +189,13 @@ class Launcher:
         launch = self._launch
         return launch is not None and launch.process.poll() is None
 
+    def last_launch(self) -> tuple[str, float, bool] | None:
+        """The last `strata launch` of this supervisor: model name, start time, still running. None before the first."""
+        launch = self._launch
+        if launch is None:
+            return None
+        return launch.name, launch.started, launch.process.poll() is None
+
     @property
     def busy(self) -> bool:
         """True while an unload or the container stop runs."""
