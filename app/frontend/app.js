@@ -58,7 +58,9 @@ function kvChoices(row, backend) {
 // copy for the prompt attention (2,048 B). --kv narrows the first part.
 const Q36_KV_SHARE = { fp16: 0.5, fp8: 0.25 };
 const Q36_PROMPT_COPY_BYTES = 2048;
-const NATIVE_PARALLEL = { hy4: 1, inkling: 64, ling32: 1, qwen4: 8 };
+// Qwen4-35B-A3B: up to 64 (qwen4_family.PARALLEL_MAX); the catalog row's parallel_max says what the installed engine
+// takes for that build (Strata 0.2.28: the .strata builds with engine 0.1.75 and newer, else 1).
+const NATIVE_PARALLEL = { hy4: 1, inkling: 64, ling32: 1, qwen4: 64 };
 const NATIVE_DRAFTER_DEFAULT = { hy4: "on (built into the model file)", inkling: "Strata's choice (measured at the first start)",
   ling32: "Strata's choice (auto)", qwen4: "Strata's choice (auto)" };
 const nativeCardLimit = (kind, backend) => (kind === "hy4" ? 4 : kind === "inkling" ? (backend === "cuda" ? 4 : 2) : MTP_SIDECAR.has(kind) ? 1 : Infinity);
@@ -366,8 +368,11 @@ function catalogRow(cfg) {
 function seesPictures(cfg) {
   if (!cfg || !cfg.vision || cfg.vision === "off") return false;
   const row = catalogRow(cfg);
-  return !row || Boolean(row.images);
+  return !row || readsPictures(row);
 }
+// Strata's catalog says a build has pictures (images); Qwen4-35B-A3B's .strata builds read them only with engine 0.1.75
+// and newer (reads_pictures, Strata 0.2.28).
+const readsPictures = (row) => Boolean(row.images) && row.reads_pictures !== false;
 const picturesBadge = (cfg) => (seesPictures(cfg) ? badge("pictures", "plain") : null);
 
 function suggestName(row, context) {
@@ -452,8 +457,8 @@ function setCrumb(...parts) {
 
 // ---- page: dashboard (the start page)
 
-// The live card, and below it every config with its model: Strata's build (on disk when Strata reports it installed
-// and its files are in its models folder) or the own GGUF folder in /models (GET /api/model-files).
+// The live card, and below it every config with its model: Strata's build (on disk when its files are in Strata's
+// models folder) or the own GGUF folder in /models (GET /api/model-files).
 function dashboardPage() {
   setCrumb({ text: "Dashboard" });
   const box = el("div", { class: "stack" });
@@ -511,7 +516,9 @@ function dashboardPage() {
         modelText = row ? `${groupOf(row).title} · ${versionLabel(row)}` : [cfg.family, cfg.model].filter(Boolean).join(" ");
         where = row ? `${row.family} ${row.model}` : "";
         kind = "Strata";
-        onDiskNow = files && row ? Boolean(row.installed && onDisk(row)) : null;
+        // The files only: Strata's "installed" follows its run settings, which can be gone while the files are there
+        // (removed at an image update, host/startup.py) and stays old in the catalog cache until it is read again.
+        onDiskNow = files && row ? onDisk(row) : null;
         if (row && !row.offered) extra = badge("no longer offered by Strata", "warn");
       }
       const st = modelState(c.name);
@@ -1162,6 +1169,7 @@ function settingsForm(body, name, entry) {
   let oneCard = false; // ... and on the main card only
   let ownKey = null;   // what syncOwnPath last set up the form for
   let native = null;   // "hy4" or "inkling": a family with .strata files and an engine program of its own
+  let nativeRow = null; // ... and its catalog row (Qwen4-35B-A3B: parallel_max of the build)
 
   const input = (attrs) => el("input", { autocomplete: "off", ...attrs });
   const select = (fname, value, options) => el("select", { name: fname },
@@ -1494,6 +1502,7 @@ function settingsForm(body, name, entry) {
 
   /** The most parallel requests the chosen version takes: 1 for Hy4-Flash, 64 for Inkling-2-Mini, else 8. */
   function maxParallel() {
+    if (native && nativeRow && Number.isInteger(nativeRow.parallel_max)) return nativeRow.parallel_max;
     return native ? NATIVE_PARALLEL[native] || 8 : 8;
   }
 
@@ -1507,9 +1516,10 @@ function settingsForm(body, name, entry) {
     const kind = nativeKind(row);
     const own = isOwnPath(row) || Boolean(kind);
     const single = own && (!kind || MTP_SIDECAR.has(kind));  // Qwen3.6, Ling-3.2-Air, Qwen4-35B-A3B: the main card only
-    const key = `${own}|${kind}|${single}`;
+    // Qwen4-35B-A3B: pictures and parallel requests differ per build (catalog row, Strata 0.2.28), so they are part of the key.
+    const key = `${own}|${kind}|${single}|${row && row.reads_pictures}|${row && row.parallel_max}`;
     if (key === ownKey) return;
-    ownKey = key; ownMode = own; native = kind; oneCard = single;
+    ownKey = key; ownMode = own; native = kind; oneCard = single; nativeRow = kind ? row : null;
     // KV format: the family's own list (kvChoices); a value it does not have becomes its default.
     const kvList = kvChoices(row, status && status.checks.backend);
     const kvNow = kvWanted;
@@ -1533,8 +1543,8 @@ function settingsForm(body, name, entry) {
     // Pictures: the native engines read them with their own reader, so only on or off.
     for (const o of f.vision.options) if (o.value === "gpu" || o.value === "cpu") o.disabled = Boolean(kind);
     if (kind && (f.vision.value === "gpu" || f.vision.value === "cpu")) f.vision.value = "on";
-    visionExplain.textContent = kind === "qwen4" && row && !/^UD-/.test(row.model)
-      ? "Strata's own builds do not read pictures yet: Strata switches them off (Strata 0.2.27)"
+    visionExplain.textContent = kind === "qwen4" && row && row.reads_pictures === false
+      ? "this build reads no pictures with the installed engine: Strata switches them off"
       : kind ? "on downloads the picture reader file with the model" : "";
     // The drafter (DFly2 for Hy4-Flash in its model file, DFlash 2 for Inkling-2-Mini in a file of its own beside every
     // build). Strata's default (on for Hy4-Flash, measured for Inkling-2-Mini), or off. Ling-3.2-Air and Qwen4-35B-A3B:
@@ -1554,7 +1564,9 @@ function settingsForm(body, name, entry) {
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== kind);
     const top = maxParallel();
     f.parallel.max = top;
-    parallelExplain.textContent = top === 1 ? "this model answers one request at a time" : `0 = fit to the cards · up to ${top}`;
+    parallelExplain.textContent = top === 1 ? "this model answers one request at a time"
+      : kind === "qwen4" ? `0 = Strata's choice (fit to the card on NVIDIA, 1 on AMD) · up to ${top}; one at a time with Loop on`
+      : `0 = fit to the cards · up to ${top}`;
     check(f.parallel);
     // The contexts Strata offers for this model (Hy4-Flash up to 128K, Inkling-2-Mini up to 256K).
     const list = row && Array.isArray(row.contexts) && row.contexts.length ? row.contexts : cat.contexts;
@@ -1618,7 +1630,7 @@ function settingsForm(body, name, entry) {
         el("div", { class: "grow" }, el("div", {}, el("b", {}, versionLabel(row)), " ", el("span", { class: "mono muted small" }, `${row.family} ${row.model}`)),
           row.about ? el("div", { class: "about" }, row.about) : null),
         row.experimental ? badge("experimental", "warn") : null,
-        row.images ? badge("pictures") : null,
+        readsPictures(row) ? badge("pictures") : null,
         typeof downloadGb(row, settings) === "number" ? badge(`${downloadGb(row, settings).toFixed(1)} GB`, "plain") : null,
         row.installed ? badge("on disk", "ok") : null,
         !row.installed && row.manual_download ? el("span", { title: MANUAL_TEXT }, badge("manual download", "warn")) : null,

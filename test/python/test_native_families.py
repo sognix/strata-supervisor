@@ -70,6 +70,10 @@ class NativeFlagsTest(unittest.TestCase):
             cfg(model="SQ-20", family="inkling-2-mini", parallel=65)
         with self.assertRaises(mc.ConfigError):
             cfg(model="Q2_0", family="qwen", parallel=9)  # Flash-Next keeps its limit of 8
+        # Qwen4-35B-A3B: up to 64 (qwen4_family.PARALLEL_MAX, Strata 0.2.28)
+        self.assertIn("64", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", parallel=64)))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Compact", family="qwen4-35b-a3b", parallel=65)
 
     def test_flash_next_unchanged(self) -> None:
         flags = mc.to_flags(cfg(model="Q2_0", family="qwen", mtp="off", vram_reserve_mib=512))
@@ -322,6 +326,9 @@ def is_gguf_build(build):
     return str(build).startswith("UD-")
 def vision_ready(build, backend=None):
     return is_gguf_build(build)
+PARALLEL_MAX = 64
+def parallel_offered(build=None, backend=None):
+    return not is_gguf_build(build)
 def gguf_files(build=None):
     return {"shard1": ("Qwen4-35B-A3B-%s-00001-of-00002.gguf" % build, 17, "e"), "shard2": ("Qwen4-35B-A3B-00002-of-00002.gguf", 7, "f"),
             "mmproj": ("mmproj-Qwen4-35B-A3B.gguf", 1, "g")}
@@ -409,6 +416,11 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual([(f["name"], f["bytes"]) for f in q4["UD-IQ3_XXS"]["files"]],
                          [("Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", 17), ("Qwen4-35B-A3B-00002-of-00002.gguf", 7),
                           ("mmproj-Qwen4-35B-A3B.gguf", 1)])
+        # Strata 0.2.28: pictures and parallel requests per build, from the installed engine (vision_ready,
+        # parallel_offered); here the .strata build's engine is older than 0.1.75
+        self.assertEqual((q4["Compact"]["reads_pictures"], q4["Compact"]["parallel_max"]), (False, 64))
+        self.assertEqual((q4["UD-IQ3_XXS"]["reads_pictures"], q4["UD-IQ3_XXS"]["parallel_max"]), (True, 1))
+        self.assertEqual((ling["reads_pictures"], ling["parallel_max"]), (None, None))
 
 
 if __name__ == "__main__":

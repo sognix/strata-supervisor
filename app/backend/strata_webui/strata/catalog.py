@@ -73,8 +73,9 @@ def planned_files(kind, model, nfit):
     # the PLE table is Q8_0 when the RAM holds it, else Q4. Sizes from the family's pins.
     if kind != "qwen4" or not isinstance(nfit, dict) or not isinstance(nfit.get("files"), list):
         return None
-    # A build whose engine reads no pictures yet (Strata's own builds on NVIDIA/AMD, qwen4_family.vision_ready) gets
-    # no picture reader: setup leaves it out although the fit row names it (seen with Compact, Strata 0.2.27).
+    # A build whose engine reads no pictures (Strata's own builds on NVIDIA/AMD with an engine older than 0.1.75,
+    # qwen4_family.vision_ready) gets no picture reader: setup leaves it out although the fit row names it (seen with
+    # Compact, Strata 0.2.27).
     mod = family_module(kind)
     try:
         pins = {v[0]: v[1] for v in mod.gguf_files(model).values()} if mod.is_gguf_build(model) else {}
@@ -125,6 +126,23 @@ def native_files(kind, model):
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
     except Exception:
         return None
+def qwen4_engine(kind, model, nfit):
+    # Qwen4-35B-A3B (Strata 0.2.28): whether a build reads pictures and how many requests it serves at once depend on
+    # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and parallel_offered.
+    # The .strata builds on NVIDIA and AMD take up to PARALLEL_MAX; the GGUF builds and older engines one at a time.
+    if kind != "qwen4":
+        return None, None
+    mod = family_module(kind)
+    backend = nfit.get("backend") if isinstance(nfit, dict) else None
+    try:
+        pictures = bool(mod.vision_ready(model, backend))
+    except Exception:
+        pictures = None
+    try:
+        parallel = int(mod.PARALLEL_MAX) if mod.parallel_offered(model, backend) else 1
+    except Exception:
+        parallel = None
+    return pictures, parallel
 def native_old_files(kind, model):
     # Names an older Strata wrote that this one still uses when they are on disk (Inkling-2-Mini 0.2.23: the
     # 0.2.22 picture reader, the 0.2.22 SQ-20 file), and drafter files it no longer uses (DSpark, mtp.safetensors).
@@ -143,6 +161,7 @@ for fam in cat.strata.model_table(hw):
         contexts = context_list(fam.get("family"), size.get("model"))
         old_used, old_unused = native_old_files(kind, size.get("model"))
         planned = planned_files(kind, size.get("model"), nfit)
+        reads_pictures, parallel_max = qwen4_engine(kind, size.get("model"), nfit)
         rows.append({
             "family": fam.get("family"), "family_title": fam.get("title"), "model": size.get("model"),
             "about": size.get("about"), "experts_gb": size.get("experts_gb"),
@@ -160,6 +179,7 @@ for fam in cat.strata.model_table(hw):
             # file older than the one offered now has update_available (Inkling-2-Mini SQ-20 of 0.2.22)
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "manual_download": hy4_gguf_build(kind, size.get("model")),
+            "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "folder": str(fam.get("family") or "") if kind
                 else (families.get(fam.get("family")) or {}).get("tag", "") + str(size.get("model") or ""),
             "contexts": contexts,

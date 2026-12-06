@@ -191,6 +191,30 @@ class WebTest(unittest.TestCase):
         self.assertIn(str(self.app.models_root), info)
         self.assertIsNone(self.app._manual_download_info("sq"))
 
+    def test_catalog_read_again_after_a_launch(self) -> None:
+        # A load may download the model and write Strata's run settings: Strata's list ("installed") is read again
+        # once the launch has ended, in the same status read that first reports it, and only once per launch.
+        reads = []
+        self.app._catalog_cache._compute = lambda: reads.append(1) or {"rows": [], "contexts": [], "error": None}
+        self.app._catalog_cache.invalidate()
+        self.assertEqual(self.call("GET", "/api/models")[0], 200)
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(self.call("POST", "/api/models/m1", {"model": "Q2_0", "context": "64k"})[0], 200)
+        self.assertEqual(self.call("POST", "/api/models/m1/load", {})[0], 202)
+        self.call("GET", "/api/models")
+        self.assertEqual(len(reads), 1)   # still loading: the cached list
+        deadline = time.monotonic() + 10
+        while self.app.launcher.launch_running() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.2)
+        self.assertFalse(self.app._model_state()["launch_running"])
+        self.call("GET", "/api/models")
+        self.assertEqual(len(reads), 2)   # read again after the launch
+        self.app._model_state()
+        self.call("GET", "/api/models")
+        self.assertEqual(len(reads), 2)   # once per launch, not at every status read
+        self.app.launcher.unload()
+
     def test_load_and_unload(self) -> None:
         self.assertEqual(self.call("POST", "/api/models/m1", {"model": "Q2_0", "context": "64k"})[0], 200)
         self.assertEqual(self.call("POST", "/api/models/m1/load", {})[0], 202)
