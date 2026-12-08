@@ -55,6 +55,21 @@ class ModelFilesTest(unittest.TestCase):
         model_files.delete(str(self.data / "models" / "mmproj.gguf"), self.data, self.own)
         self.assertFalse((self.data / "models" / "mmproj.gguf.done").exists())
 
+    def test_prepared_stamp_goes_with_its_file(self) -> None:
+        # Strata 0.2.29: setup stamps a file it made (Qwen4's trunk view) with "<file>.prepared.json"
+        folder = self.data / "models" / "qwen4-35b-a3b"
+        folder.mkdir()
+        (folder / "Qwen4-35B-A3B-Compact.strata").write_bytes(b"c" * 5)
+        (folder / "trunk40-GSQ-RCO-IQ2_S.gguf").write_bytes(b"t" * 9)
+        (folder / "trunk40-GSQ-RCO-IQ2_S.gguf.prepared.json").write_text("{}")
+        (folder / "trunk40-UD-IQ3_XXS.gguf.prepared.json").write_text("{}")   # its file deleted by hand
+        names = {e["name"]: e for e in model_files.listing(self.data, self.own)["strata"]}
+        self.assertEqual(names["qwen4-35b-a3b/trunk40-GSQ-RCO-IQ2_S.gguf"]["kind"], "file")
+        self.assertNotIn("qwen4-35b-a3b/trunk40-GSQ-RCO-IQ2_S.gguf.prepared.json", names)
+        self.assertEqual(names["qwen4-35b-a3b/trunk40-UD-IQ3_XXS.gguf.prepared.json"]["kind"], "file")  # not a download
+        model_files.delete(str(folder / "trunk40-GSQ-RCO-IQ2_S.gguf"), self.data, self.own)
+        self.assertFalse((folder / "trunk40-GSQ-RCO-IQ2_S.gguf.prepared.json").exists())
+
     def test_unfinished_download_is_one_entry(self) -> None:
         folder = self.data / "models" / "inkling-2-mini"
         folder.mkdir()
