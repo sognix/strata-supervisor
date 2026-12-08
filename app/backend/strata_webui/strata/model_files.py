@@ -117,8 +117,12 @@ def _children(folder: Path) -> list[Path]:
 
 # Files Strata writes beside a model file while and after it downloads it (Strata 0.2.24, its chunked download):
 # "<file>.done" when it is complete, "<file>.part" for the unfinished file, "<file>.part.chunks" (the finished pieces)
-# and "<file>.part.src" (URL and etag). Longest first, so ".part.chunks" is not read as ".chunks" after ".part".
-HELPER_SUFFIXES = (".part.chunks", ".part.src", ".done", ".part")
+# and "<file>.part.src" (URL and etag). Since Strata 0.2.29 setup also stamps a file it made itself with
+# "<file>.prepared.json" (strata_control/prepared_files.py; a folder keeps its stamp inside), e.g. Qwen4's
+# trunk40-<build>.gguf. Longest first, so ".part.chunks" is not read as ".chunks" after ".part".
+HELPER_SUFFIXES = (".prepared.json", ".part.chunks", ".part.src", ".done", ".part")
+# Marks of a finished file: they go with it, and alone (the file deleted by hand) they are listed as they are.
+MARK_SUFFIXES = (".done", ".prepared.json")
 # A file Strata fetches in parts (Ling-3.2-Air, Strata 0.2.25; see files_bytes): "<file>.part-01", "<file>.part-02.part"
 # with its own .chunks/.src while it downloads, and "<file>.joining" while the parts are joined. All belong to <file>.
 _PIECE = re.compile(r"^(.+)\.part-\d+$")
@@ -166,6 +170,9 @@ def _file_entries(folder: Path, prefix: str = "") -> list[dict]:
     (kind "partial"), or a folder."""
     out = []
     for name, main, helpers in _grouped(folder):
+        if main is None and all(h.name.endswith(MARK_SUFFIXES) for h in helpers):
+            out.extend({**_entry(h, "file"), "name": prefix + h.name} for h in helpers)  # a mark without its file
+            continue
         if main is None:
             entry = _partial_entry(folder, name, helpers)
         else:
@@ -207,9 +214,10 @@ def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
             Path(part).unlink(missing_ok=True)
     elif entry["kind"] in ("link", "file"):
         path.unlink()                                  # a link: only the link, never what it points to
-        done = path.with_name(path.name + ".done")
-        if entry in current["strata"] and done.is_file():
-            done.unlink()
+        for suffix in MARK_SUFFIXES:                   # its .done and .prepared.json marks
+            mark = path.with_name(path.name + suffix)
+            if entry in current["strata"] and mark.is_file():
+                mark.unlink()
     else:
         shutil.rmtree(path)
     # Space comes back only for files with no other name: a link frees nothing, hard-linked files neither.

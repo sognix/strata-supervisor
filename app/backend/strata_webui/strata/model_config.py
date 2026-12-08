@@ -60,7 +60,8 @@ MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 64}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
-# --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --ple, --loop.
+# --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --drafting (dflash2 since 0.2.29: NVIDIA RTX 20 and newer,
+# qwen4_family.dflash2_ready; empty = the MTP file, Strata's default), --ple, --loop.
 THINKING_MODES = ("", "on", "off")
 TIER_MODES = ("", "A", "B", "C")
 TURBO_SSD_MODES = ("", "on")
@@ -68,9 +69,10 @@ EXPERT_SKIP_MODES = ("", "off", "medium")
 EFFORT_MODES = ("", "off", "low", "high", "xhigh")
 PLE_MODES = ("", "q4", "q8")
 LOOP_MODES = ("", "on", "off")
+QWEN4_DRAFTING_MODES = ("", "dflash2")
 FAMILY_OPTIONS = {
     LING: ("thinking", "tier", "ling_vram_budget_gib", "ling_ram_budget_gib", "turbo_ssd", "expert_skip", "cpu_coexec"),
-    QWEN4: ("effort", "ple", "loop"),
+    QWEN4: ("effort", "drafting", "ple", "loop"),
 }
 FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B"}
 DEFAULT_MAX_PARALLEL = 8
@@ -118,6 +120,7 @@ class ModelConfig:
     cpu_coexec: int = 0
     # Qwen4-35B-A3B only
     effort: str = ""
+    drafting: str = ""
     ple: str = ""
     loop: str = ""
 
@@ -147,7 +150,7 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
-                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "ple", "loop"):
+                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
@@ -214,6 +217,7 @@ def _family_options(cfg: ModelConfig) -> None:
     _one_of("turbo_ssd", cfg.turbo_ssd, TURBO_SSD_MODES)
     _one_of("expert_skip", cfg.expert_skip, EXPERT_SKIP_MODES)
     _one_of("effort", cfg.effort, EFFORT_MODES)
+    _one_of("drafting", cfg.drafting, QWEN4_DRAFTING_MODES)
     _one_of("ple", cfg.ple, PLE_MODES)
     _one_of("loop", cfg.loop, LOOP_MODES)
     for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
@@ -337,6 +341,8 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.family == QWEN4:
         if cfg.effort:
             flags += ["--effort", cfg.effort]
+        if cfg.drafting:
+            flags += ["--drafting", cfg.drafting]  # DFlash2 instead of the MTP file; Strata fetches its drafter once
         if cfg.ple:
             flags += ["--ple", cfg.ple]
         if cfg.loop:

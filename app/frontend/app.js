@@ -106,7 +106,8 @@ const RAM_MODES = [
 const DEFAULTS = { model: "", family: "", model_path: "", context: "32k", kv: "int8", vision: "off", mtp: "", parallel: 0,
   gpu_roles: "", ram_mode: "normal", ram_budget_gib: 0, vram_reserve_mib: null, vram_reserve_later_mib: null, extra_set: [], notes: "",
   thinking: "", tier: "", ling_vram_budget_gib: 0, ling_ram_budget_gib: 0, turbo_ssd: "", expert_skip: "", cpu_coexec: 0,
-  effort: "", ple: "", loop: "" };
+  effort: "", drafting: "", ple: "", loop: "" };
+const DFLASH2_HINT = "DFlash2 drafts with a separate small model: faster for code, JSON and tool calls, chat can be a little slower; NVIDIA RTX 20 and newer only";
 // Options of one family only (model_config.FAMILY_OPTIONS, `strata launch` flags of Strata 0.2.27). "" or 0 = Strata's choice.
 // "basic" ones sit in section 2, the others in the collapsed Advanced card (CLAUDE.md: the rule for every family).
 const FAMILY_OPTIONS = {
@@ -126,6 +127,9 @@ const FAMILY_OPTIONS = {
   qwen4: [
     { name: "effort", label: "Thinking effort", basic: true, choices: [["", "Strata's choice (high)"], ["off", "off"], ["low", "low"], ["high", "high"], ["xhigh", "xhigh"]],
       hint: "how hard it thinks before it answers; off answers at once. A request can still ask for another level." },
+    // Strata 0.2.29: DFlash2 instead of the MTP file, NVIDIA RTX 20 and newer only (probe field dflash2; syncOwnPath).
+    { name: "drafting", label: "Drafter", basic: true, choices: [["", "Strata's choice (MTP file)"], ["dflash2", "DFlash2 (fetches 0.8 GB once)"]],
+      hint: DFLASH2_HINT },
     { name: "ple", label: "PLE table", choices: [["", "Strata's choice"], ["q4", "q4 (11.5 GB)"], ["q8", "q8 (21.8 GB, more exact)"]],
       hint: "the n-gram table the model reads beside its weights; Strata takes q8 when the RAM holds it" },
     { name: "loop", label: "Loop (2 steps)", choices: [["", "Strata's choice (off)"], ["on", "on (slower, fetches 0.15 GB)"], ["off", "off"]],
@@ -1560,6 +1564,15 @@ function settingsForm(body, name, entry) {
       : sidecar ? "a small file in the download that drafts several words per step; the answer stays the same · auto: the engine loads it only where it pays"
       : "DFlash 2, a file Strata downloads with the model (dflash2.safetensors; without it the model runs without a drafter)"
         + " · on only when it is faster on this card (measured once, the first start takes a few minutes longer); off when the layers are split over several NVIDIA cards";
+    // Qwen4's DFlash2 (Strata 0.2.29): only where Strata offers it (probe field dflash2, from the installed engine and
+    // the card). A saved choice stays selected, with a note, so nothing changes behind the user's back.
+    if (f.drafting) {
+      const no = kind === "qwen4" && row && row.dflash2 === false;
+      for (const o of f.drafting.options) if (o.value === "dflash2") o.disabled = no && f.drafting.value !== "dflash2";
+      f.drafting.closest("label").querySelector("i").textContent = !no ? DFLASH2_HINT
+        : f.drafting.value === "dflash2" ? "Strata does not offer DFlash2 for this build on this card (NVIDIA RTX 20 and newer only); choose Strata's choice"
+        : "Strata offers DFlash2 only on NVIDIA RTX 20 and newer cards";
+    }
     // The family's own options: only those of the chosen family are shown and sent (formConfig).
     for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== kind);
     const top = maxParallel();
@@ -1812,6 +1825,7 @@ function settingsForm(body, name, entry) {
   for (const n of [modelInput, familyInput]) n.addEventListener("input", () => { renderChosen(); updateEstimates(); });
   f.context.addEventListener("input", updateContextInfo);
   pathInput.addEventListener("change", pickFolder);
+  if (f.drafting) f.drafting.addEventListener("change", syncOwnPath);
   fillFolders("loading");
   fillFamilies(cfg.family);
   fillVersions(cfg.model);
@@ -2084,14 +2098,15 @@ function modelFilesPage() {
       const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
       // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
       // it), and the Loop file is there only with Loop on.
-      // Its Unsloth GGUF builds: setup makes files beside the download (Strata 0.2.27): the build's trunk view
-      // trunk40-<build>.gguf, and for every GGUF build the expert profile and the draft layer folder mtp-rt/.
-      if (row.native === "qwen4" && /^UD-/.test(cfg.model)) {
-        if (file === `trunk40-${cfg.model}.gguf`) return true;
-        if (/^expert-profile-.*\.bin$/.test(file)) return true;
-        if (file === "mtp-rt") return cfg.mtp !== "off";
+      // Its GGUF builds (Unsloth's UD-*, ISTA-DASLab's GSQ-RCO-*): setup makes files beside the download, named by
+      // Strata (probe field gguf_made): the build's trunk view, the expert profile and the draft layer folder
+      // (mtp-rt/ for the Unsloth builds, mtp-rt-blk40/ for the GSQ-RCO builds, Strata 0.2.29).
+      const made = row.native === "qwen4" ? row.gguf_made : null;
+      if (made) {
+        if (file === made.trunk || file === made.profile) return true;
+        if (file === made.mtp_rt) return cfg.mtp !== "off";
       }
-      if (row.native === "qwen4" && !/^UD-/.test(cfg.model)) {
+      if (row.native === "qwen4" && !made) {
         if (/-PLE-Q8_0\.gguf$/.test(file)) return cfg.ple !== "q4";
         if (/-PLE-Q4\.gguf$/.test(file)) return cfg.ple !== "q8";
         if (/-Loop\.safetensors$/.test(file)) return cfg.loop === "on";
@@ -2167,9 +2182,10 @@ function modelFilesPage() {
       for (const row of builds) {
         const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
           .filter((n) => n.includes(row.model) && listedBy.get(n) === 1);
-        // Qwen4-35B-A3B's Unsloth GGUF builds: setup makes the build's trunk view beside the download (Strata 0.2.27),
-        // so it goes with the build; the expert profile and mtp-rt/ have no build in their name and stay shared.
-        if (row.native === "qwen4" && /^UD-/.test(row.model)) names.push(`trunk40-${row.model}.gguf`);
+        // Qwen4-35B-A3B's GGUF builds: setup makes the build's trunk view beside the download (trunk40.gguf for
+        // UD-Q4_K_XL, trunk40-<build>.gguf for the others), so it goes with the build; the expert profile and the
+        // draft layer folder are used by several builds and stay shared.
+        if (row.native === "qwen4" && row.gguf_made) names.push(row.gguf_made.trunk);
         const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
         if (!own.length) continue;
         own.forEach((e) => done.add(e));

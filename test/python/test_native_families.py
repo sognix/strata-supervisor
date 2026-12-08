@@ -127,6 +127,14 @@ class SidecarFamiliesTest(unittest.TestCase):
         flags = mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b", effort="low", ple="q8", loop="on"))
         self.assertEqual(flags[-6:], ["--effort", "low", "--ple", "q8", "--loop", "on"])
         self.assertNotIn("--effort", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b")))
+        # Strata 0.2.29: DFlash2 instead of the MTP file; empty leaves Strata's default (the MTP file)
+        flags = mc.to_flags(cfg(model="GSQ-RCO-IQ2_S", family="qwen4-35b-a3b", drafting="dflash2"))
+        self.assertEqual(flags[flags.index("--drafting"):][:2], ["--drafting", "dflash2"])
+        self.assertNotIn("--drafting", mc.to_flags(cfg(model="Compact", family="qwen4-35b-a3b")))
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Compact", family="qwen4-35b-a3b", drafting="mtp")
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="SQ-20", family="inkling-2-mini", drafting="dflash2")
 
     def test_options_of_another_family_refused(self) -> None:
         for values in ({"thinking": "on"}, {"cpu_coexec": 2}, {"effort": "high"}):
@@ -250,9 +258,9 @@ class _Strata:
                 "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
             {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact",
                 "qwen4": {"placement": {"vram_gb": 14.1, "ram_gb": 12.0}, "mode": "hybrid", "download_gb": 34.5,
-                          "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
+                          "dflash2_ready": True, "files": ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q8_0.gguf", "Qwen4-35B-A3B-Vision.strata",
                                     "Qwen4-35B-A3B-MTP.strata"]}},
-                {"model": "UD-IQ3_XXS", "download_gb": 30.6}]},
+                {"model": "UD-IQ3_XXS", "download_gb": 30.6}, {"model": "UD-Q4_K_XL"}, {"model": "GSQ-RCO-IQ2_S"}]},
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -322,8 +330,16 @@ PLE_FILES = {"Q4": "Qwen4-35B-A3B-PLE-Q4.gguf", "Q8": "Qwen4-35B-A3B-PLE-Q8_0.gg
 LOOP_FILE = "Qwen4-35B-A3B-Loop.safetensors"
 FILES = {"Qwen4-35B-A3B-PLE-Q8_0.gguf": (21, "h"), "Qwen4-35B-A3B-Loop.safetensors": (2, "i"), "Qwen4-35B-A3B-Compact.strata": (11, "a"), "Qwen4-35B-A3B-PLE-Q4.gguf": (12, "b"), "Qwen4-35B-A3B-Vision.strata": (1, "c"),
          "Qwen4-35B-A3B-MTP.strata": (3, "d")}
+GGUF_MTP_RT = "mtp-rt"
+GGUF_PROFILE_FILE = "expert-profile-40x256.bin"
 def is_gguf_build(build):
-    return str(build).startswith("UD-")
+    return str(build).startswith(("UD-", "GSQ-RCO-"))
+def gguf_trunk_view(build=None):
+    return "trunk40.gguf" if build in (None, "UD-Q4_K_XL") else "trunk40-%s.gguf" % build
+def gguf_mtp_rt_name(build=None):
+    return "mtp-rt-blk40" if str(build).startswith("GSQ-RCO-") else GGUF_MTP_RT
+def dflash2_ready(build, backend=None, archs=None, components=None):
+    return backend == "cuda"
 def vision_ready(build, backend=None):
     return is_gguf_build(build)
 PARALLEL_MAX = 64
@@ -413,6 +429,19 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(q4["Compact"]["option_files"]["q8"], {"name": "Qwen4-35B-A3B-PLE-Q8_0.gguf", "bytes": 21})
         self.assertEqual(q4["Compact"]["option_files"]["loop"]["bytes"], 2)
         self.assertIsNone(q4["UD-IQ3_XXS"]["option_files"])
+        # Strata 0.2.29: the files setup makes beside a GGUF build's download, named by Strata (gguf_trunk_view,
+        # gguf_mtp_rt_name), for Unsloth's and ISTA-DASLab's builds; nothing for the .strata builds
+        self.assertIsNone(q4["Compact"]["gguf_made"])
+        self.assertEqual(q4["UD-IQ3_XXS"]["gguf_made"],
+                         {"trunk": "trunk40-UD-IQ3_XXS.gguf", "mtp_rt": "mtp-rt", "profile": "expert-profile-40x256.bin"})
+        self.assertEqual(q4["UD-Q4_K_XL"]["gguf_made"]["trunk"], "trunk40.gguf")
+        self.assertEqual(q4["GSQ-RCO-IQ2_S"]["gguf_made"],
+                         {"trunk": "trunk40-GSQ-RCO-IQ2_S.gguf", "mtp_rt": "mtp-rt-blk40", "profile": "expert-profile-40x256.bin"})
+        self.assertIsNone(rows["hy4-flash"]["gguf_made"])
+        # Strata 0.2.29: DFlash2 offered per build and card; the fit row's own answer wins, else dflash2_ready
+        self.assertFalse(q4["UD-IQ3_XXS"]["dflash2"])           # no fit row: no backend, the fake says no
+        self.assertTrue(q4["Compact"]["dflash2"])               # the fit row says yes
+        self.assertIsNone(rows["hy4-flash"]["dflash2"])
         self.assertEqual([(f["name"], f["bytes"]) for f in q4["UD-IQ3_XXS"]["files"]],
                          [("Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", 17), ("Qwen4-35B-A3B-00002-of-00002.gguf", 7),
                           ("mmproj-Qwen4-35B-A3B.gguf", 1)])

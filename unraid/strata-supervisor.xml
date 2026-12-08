@@ -22,7 +22,14 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.0.12&#xD;
+  <Changes>### v1.0.13&#xD;
+- Added ISTA-DASLab's Qwen4-35B-A3B GGUF builds GSQ-RCO-IQ2_S, GSQ-RCO-IQ3_XXS and GSQ-RCO-IQ3_S, which Strata now offers on NVIDIA and AMD cards.&#xD;
+- Added a "Drafter" option for Qwen4-35B-A3B: DFlash2 instead of the MTP file. Strata offers it on NVIDIA RTX 20 series and newer cards only; elsewhere the choice is greyed out.&#xD;
+- The Models page now puts the files Strata makes for a Qwen4-35B-A3B GGUF build (trunk view, draft layer folder, expert profile) with the right build and config for every GGUF build, including UD-Q4_K_XL and the new GSQ-RCO builds.&#xD;
+- The Models page no longer lists Strata's setup marks (files ending in .prepared.json) as separate files; they are deleted together with their file.&#xD;
+- Built on Strata 0.2.29.&#xD;
+&#xD;
+### v1.0.12&#xD;
 - Qwen4-35B-A3B models now support up to 64 parallel requests on NVIDIA and AMD builds with the latest engine, whereas older builds remain limited to one request at a time.&#xD;
 - The dashboard and model settings now correctly indicate whether a specific Qwen4-35B-A3B build can process images, based on the installed engine version.&#xD;
 - Fixed an issue where the model list did not update immediately after a launch finished, ensuring newly downloaded models appear in the catalog right away.&#xD;

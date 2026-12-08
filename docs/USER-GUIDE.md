@@ -237,6 +237,9 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   - Ling-3.2-Air **Thinking** (on or off; off by default).
   - Qwen4-35B-A3B **Thinking effort** (off, low, high, xhigh; high by default).
   A request to the API can still ask for another level.
+  - Qwen4-35B-A3B **Drafter**: Strata's choice (the MTP file) or **DFlash2**, a separate small drafting model
+    (0.8 GB, downloaded once): faster for code, JSON and tool calls, chat can be a little slower. NVIDIA RTX 20 and
+    newer only; elsewhere the choice is greyed out.
   Under **Advanced**:
   - Ling-3.2-Air: **memory tier** (A all in VRAM, B VRAM + RAM, C also the SSD), **VRAM budget** and **RAM budget**
     in GiB, **Turbo SSD** (tier C only: faster, may change the answers), **expert skip** (faster, about one word in
@@ -248,16 +251,18 @@ RAM modes and no VRAM reserve, pictures are on or off, and all builds of one mod
   well under 1 token per second. Strata downloads the big file in two parts and joins them on the disk; while it
   joins, nothing comes over the network, and it needs room for both for a while.
 - **Qwen4-35B-A3B**: Strata's builds `Compact` (12 to 16 GB cards), `Balanced` (24 GB) and `Ultra` (32 GB and more),
-  plus Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`, all
+  Unsloth's GGUF builds `UD-IQ3_XXS`, `UD-IQ4_XS`, `UD-Q4_K_XL`, `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`, and
+  ISTA-DASLab's GGUF builds `GSQ-RCO-IQ2_S` (13.4 GB), `GSQ-RCO-IQ3_XXS` (15.5 GB) and `GSQ-RCO-IQ3_S` (16.6 GB; NVIDIA
+  and AMD only, with the draft layer inside the model file), all
   up to 1M context. KV format: `int8` (Strata's default), `fp16`, `k8v4`, `q4_0`, and on NVIDIA `fp8`. All builds read
   pictures. Strata's own builds answer several requests at once (up to 64; with "Parallel requests" at 0 Strata fits the
   number to the card on NVIDIA and takes 1 on AMD; with Loop on one at a time); the GGUF builds answer one at a time.
   Both need Strata's newer Qwen4 engine (0.1.75), which this image brings; with an older one the form says so. The GGUF
   builds share their second file (the PLE table) where Unsloth made it the same: `UD-IQ3_XXS`, `UD-IQ4_XS` and
-  `UD-Q4_K_XL` use one, `UD-Q6_K_XL` and `UD-Q8_K_XL` another, `UD-Q5_K_XL` its own; the Models page lists a shared
+  `UD-Q4_K_XL` use one, `UD-Q6_K_XL`, `UD-Q8_K_XL` and the three `GSQ-RCO` builds another, `UD-Q5_K_XL` its own; the Models page lists a shared
   one under "shared files". For a GGUF build Strata makes some
-  files of its own after the download (`trunk40-<version>.gguf`, about as big as the model file, the folder `mtp-rt`
-  and `expert-profile-….bin`); the Models page shows them as used by your config. The first load of a GGUF build
+  files of its own after the download (`trunk40-<version>.gguf`, about as big as the model file, `trunk40.gguf` for
+  `UD-Q4_K_XL`; the folder `mtp-rt`, `mtp-rt-blk40` for the `GSQ-RCO` builds; and `expert-profile-….bin`); the Models page shows them as used by your config. The first load of a GGUF build
   takes several minutes.
 
 ## 7. Loading, unloading, switching

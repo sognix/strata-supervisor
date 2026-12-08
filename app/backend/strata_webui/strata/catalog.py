@@ -126,6 +126,36 @@ def native_files(kind, model):
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
     except Exception:
         return None
+def gguf_made(kind, model):
+    # Qwen4-35B-A3B's GGUF builds (Unsloth's UD-* since 0.2.26, ISTA-DASLab's GSQ-RCO-* since 0.2.29): setup makes
+    # files beside the download. The trunk view is the build's own (trunk40.gguf for the default build UD-Q4_K_XL,
+    # trunk40-<build>.gguf for the others: qwen4_family.gguf_trunk_view); the draft layer folder (mtp-rt for the
+    # Unsloth builds, mtp-rt-blk40 for the builds with the draft layer in their own file: gguf_mtp_rt_name) and the
+    # expert profile are shared. None for every other build.
+    if kind != "qwen4":
+        return None
+    mod = family_module(kind)
+    try:
+        if not mod.is_gguf_build(model):
+            return None
+        rt = mod.gguf_mtp_rt_name(model) if hasattr(mod, "gguf_mtp_rt_name") else mod.GGUF_MTP_RT
+        return {"trunk": mod.gguf_trunk_view(model), "mtp_rt": rt, "profile": mod.GGUF_PROFILE_FILE}
+    except Exception:
+        return None
+def qwen4_dflash2(kind, model, nfit):
+    # Qwen4-35B-A3B (Strata 0.2.29): DFlash2 drafting is offered on NVIDIA cards from the RTX 20 series up, judged by the
+    # installed engine (qwen4_family.dflash2_ready). None where Strata cannot say (older Strata, other families).
+    if kind != "qwen4":
+        return None
+    if isinstance(nfit, dict) and isinstance(nfit.get("dflash2_ready"), bool):
+        return nfit["dflash2_ready"]  # Strata's fit row, judged with the card's architecture (strata_mcp.py)
+    mod = family_module(kind)
+    if not hasattr(mod, "dflash2_ready"):
+        return None
+    try:
+        return bool(mod.dflash2_ready(model, nfit.get("backend") if isinstance(nfit, dict) else None))
+    except Exception:
+        return None
 def qwen4_engine(kind, model, nfit):
     # Qwen4-35B-A3B (Strata 0.2.28): whether a build reads pictures and how many requests it serves at once depend on
     # the installed engine (qwen4_family.ENGINE_FEATURE_MIN, 0.1.75 and newer): vision_ready and parallel_offered.
@@ -180,6 +210,8 @@ for fam in cat.strata.model_table(hw):
             "offered": size.get("offered", True) is not False, "update": bool(size.get("update_available")),
             "manual_download": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
+            "gguf_made": gguf_made(kind, size.get("model")),
+            "dflash2": qwen4_dflash2(kind, size.get("model"), nfit),
             "folder": str(fam.get("family") or "") if kind
                 else (families.get(fam.get("family")) or {}).get("tag", "") + str(size.get("model") or ""),
             "contexts": contexts,

@@ -3,6 +3,15 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.13] - 2026-12-08
+
+Built on Strata `0.2.29`.
+
+- Added ISTA-DASLab's Qwen4-35B-A3B GGUF builds GSQ-RCO-IQ2_S, GSQ-RCO-IQ3_XXS and GSQ-RCO-IQ3_S, which Strata now offers on NVIDIA and AMD cards.
+- Added a "Drafter" option for Qwen4-35B-A3B: DFlash2 instead of the MTP file. Strata offers it on NVIDIA RTX 20 series and newer cards only; elsewhere the choice is greyed out.
+- The Models page now puts the files Strata makes for a Qwen4-35B-A3B GGUF build (trunk view, draft layer folder, expert profile) with the right build and config for every GGUF build, including UD-Q4_K_XL and the new GSQ-RCO builds.
+- The Models page no longer lists Strata's setup marks (files ending in .prepared.json) as separate files; they are deleted together with their file.
+
 ## [v1.0.12] - 2026-12-06
 
 Built on Strata `0.2.28`.
