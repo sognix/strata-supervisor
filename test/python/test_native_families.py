@@ -172,6 +172,14 @@ class OptionFilesTest(unittest.TestCase):
         self.assertEqual(self.names(ple="q4", loop="on", mtp="off"),
                          ["Qwen4-35B-A3B-Compact.strata", "Qwen4-35B-A3B-PLE-Q4.gguf", "Qwen4-35B-A3B-Loop.safetensors"])
 
+    def test_inkling_drafter_off(self) -> None:
+        # `--drafting off`: setup does not fetch dflash2.safetensors, so the count leaves it out
+        from strata_webui.web import api
+        row = {"files": [{"name": "Inkling-2-Mini-SQ-10.strata", "bytes": 9}, {"name": "dflash2.safetensors", "bytes": 1}]}
+        names = lambda **v: [f["name"] for f in api._with_options(row["files"], row, cfg(model="SQ-10", family="inkling-2-mini", **v))]  # noqa: E731
+        self.assertEqual(names(), ["Inkling-2-Mini-SQ-10.strata", "dflash2.safetensors"])
+        self.assertEqual(names(mtp="off"), ["Inkling-2-Mini-SQ-10.strata"])
+
 
 class NativeFilesTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -226,6 +234,26 @@ class NativeFilesTest(unittest.TestCase):
         (ling / f"{name}.part-02.part").unlink()
         (ling / name).write_bytes(b"x" * 87)                    # whole
         self.assertEqual(model_files.files_bytes(ling, [name]), 87)
+
+    def test_download_counts_finished_pieces(self) -> None:
+        # A file fetched over several connections: the .part has its full length early (at once after a resume);
+        # <file>.part.chunks lists the finished pieces (Strata 0.2.29 setup.py _save_pieces)
+        ink = self.data / "models" / "inkling-2-mini"
+        ink.mkdir()
+        part = ink / "dflash2.safetensors.part"
+        part.write_bytes(b"p" * 100)
+        chunks = ink / "dflash2.safetensors.part.chunks"
+        chunks.write_text(json.dumps({"v": 1, "total": 100, "chunk": 30, "done": [[0, 1], [3, 4]]}))
+        self.assertEqual(model_files.files_bytes(ink, ["dflash2.safetensors"]), 30 + 10)   # piece 3 is the short last one
+        chunks.write_text(json.dumps({"v": 1, "total": 100, "chunk": 30, "done": []}))
+        self.assertEqual(model_files.files_bytes(ink, ["dflash2.safetensors"]), 0)
+        chunks.write_text(json.dumps({"v": 1, "total": 100, "chunk": 30, "done": [[0, 4]]}))
+        part.write_bytes(b"p" * 50)                             # never more than the bytes on disk
+        self.assertEqual(model_files.files_bytes(ink, ["dflash2.safetensors"]), 50)
+        chunks.write_text(json.dumps({"v": 2, "total": 100, "chunk": 30, "done": [[0, 1]]}))
+        self.assertEqual(model_files.files_bytes(ink, ["dflash2.safetensors"]), 50)   # a format this code does not know: the size
+        chunks.unlink()
+        self.assertEqual(model_files.files_bytes(ink, ["dflash2.safetensors"]), 50)   # one stream, no list: the size
 
     def test_gguf_build_without_strata_file(self) -> None:
         # Inkling-2-Mini's GGUF builds (Strata 0.2.20) with pictures off leave only .gguf files in models/<family>

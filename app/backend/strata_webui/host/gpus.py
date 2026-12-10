@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 NVIDIA_SMI_TIMEOUT_S = 10
-NVIDIA_QUERY = "index,name,pci.bus_id,memory.total,memory.used,memory.free"
+# utilization.gpu: the share of the last sample period in which a kernel ran (the dashboard's Load line, 2026-12-10)
+NVIDIA_QUERY = "index,name,pci.bus_id,memory.total,memory.used,memory.free,utilization.gpu"
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
@@ -29,6 +30,7 @@ class Gpu:
     pci_bus_id: str
     vram_total_mib: int | None
     vram_used_mib: int | None
+    load_pct: int | None = None  # how busy the chip is, 0-100; None when the driver does not say
 
     @property
     def vram_free_mib(self) -> int | None:
@@ -73,10 +75,10 @@ def parse_nvidia_smi(stdout: str) -> tuple[Gpu, ...]:
     for row in csv.reader(io.StringIO(stdout), skipinitialspace=True):
         if not row or not "".join(row).strip():
             continue
-        if len(row) != 6:
-            raise ValueError(f"expected 6 fields, got {len(row)}: {row!r}")
-        index, name, bus_id, total, used, _free = (field.strip() for field in row)
-        gpus.append(Gpu(int(index), name, bus_id, _mib(total), _mib(used)))
+        if len(row) != 7:
+            raise ValueError(f"expected 7 fields, got {len(row)}: {row!r}")
+        index, name, bus_id, total, used, _free, load = (field.strip() for field in row)
+        gpus.append(Gpu(int(index), name, bus_id, _mib(total), _mib(used), _percent(load)))
     return tuple(sorted(gpus, key=lambda g: g.index))
 
 
@@ -85,13 +87,17 @@ def _mib(raw: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+def _percent(raw: str | None) -> int | None:
+    return min(int(raw), 100) if raw and raw.isdigit() else None
+
+
 class AmdKfd:
     """AMD cards numbered as Strata numbers them for `--gpu-roles`.
 
     Same rules as `amd_gpus()` in Strata's setup.py (tag v0.2.9, line 4142), rebuilt because setup.py
     is an internal interface: KFD topology nodes in node order, CPU nodes (gfx_target_version 0 or
     simd_count 0) skipped, index = running count of GPU nodes. Integrated GPUs keep their index
-    there too. Name and VRAM come from /sys/class/drm/renderD<drm_render_minor>/device.
+    there too. Name, VRAM and load (gpu_busy_percent) come from /sys/class/drm/renderD<drm_render_minor>/device.
     Unlike Strata, unsupported cards (e.g. an AMD iGPU) are not marked: `--gpu-roles` accepts their
     index, but they would not run. Neither of the user's machines has one.
     """
@@ -124,6 +130,7 @@ class AmdKfd:
                 pci_bus_id=_pci_address(device),
                 vram_total_mib=_bytes_to_mib(_read_text(device / "mem_info_vram_total")),
                 vram_used_mib=_bytes_to_mib(_read_text(device / "mem_info_vram_used")),
+                load_pct=_percent(_read_text(device / "gpu_busy_percent")),
             ))
         return GpuQuery(tuple(found))
 

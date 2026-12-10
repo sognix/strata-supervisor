@@ -6,7 +6,7 @@ import { GIB, gib } from "../units.js";
 import { catalogRow, configEntry, engineOf, kvChoices, FLASH_KV, FAMILY_OPTIONS, drafterFact, familyOptionText,
   ramModeLabel, reserveText, titleOf } from "../catalog.js";
 import { EST, memoryEstimate, conversationCapGib } from "../estimate.js";
-import { modelState, stateBadge, picturesBadge, progressOf, progressBlock, loadButton } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, progressBlock, ownDownload, loadButton } from "../model-state.js";
 import { renderPlan } from "../plan-view.js";
 import { setCrumb, showView } from "../shell.js";
 import { chatTab } from "./chat.js";
@@ -36,8 +36,9 @@ export function configPage(name, tab) {
     head.replaceWith(head = cardHead({ title: titleOf(entry.config, name), big: true, extra: [
       el("span", { class: "mono muted" }, name), picturesBadge(entry.config), stateBadge(st), el("div", { class: "grow" }), loadButton(name, true)] }));
     const prog = st === "loading" ? progressOf(state.activeLaunch) : null;
-    headProgress.classList.toggle("hidden", !prog);
-    if (prog) headProgress.replaceChildren(progressBlock(prog));
+    const own = st === "loading" ? ownDownload() : null;
+    headProgress.classList.toggle("hidden", !prog && !own);
+    if (prog || own) headProgress.replaceChildren(progressBlock(prog, own));
   }
   updateHeader();
   const inner = tab === "logs" ? configLogsTab(body, name) : tab === "settings" ? settingsForm(body, name, entry)

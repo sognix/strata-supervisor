@@ -21,7 +21,7 @@ export function configsPage() {
           : [el("span", { class: "mono" }, c.name), ` · ${c.config.context} · ${ramModeLabel(c.config)}`])),
       prog ? el("div", { class: "row-progress" },
         el("div", { class: "progress", title: prog.text }, prog.text),
-        prog.pct !== null ? meter(prog.pct) : null) : null,
+        prog.pct !== null ? meter(prog.pct, "progress:strata") : null) : null,
       picturesBadge(c.config),
       stateBadge(st),
       el("button", { class: "icon", title: "Open", onclick: (e) => { e.stopPropagation(); go(`#/configs/${c.name}`); } }, icon("open")),

@@ -16,6 +16,7 @@ it listed itself, never a path from outside, and never while a model runs.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -60,13 +61,37 @@ def folder_bytes(path: Path) -> int:
     return _size(path)[0]
 
 
+def part_bytes(part: Path) -> int:
+    """Bytes downloaded so far into an unfinished file (`<file>.part`).
+
+    Strata fetches a big file in pieces over several connections and writes each at its own offset, so the .part file
+    soon has its full length (after a resumed download at once) and its size says nothing. The finished pieces are in
+    `<file>.part.chunks`, `{"v": 1, "total": bytes, "chunk": bytes per piece, "done": [[first, end), ...]}` (setup.py
+    `_save_pieces()`, written every 5 s; Strata 0.2.29). Strata's own internal format: check it at every Strata
+    update (IMPLEMENTATION.md, section 15). Without that file, or one this code cannot read, the size counts (a file
+    fetched in one stream grows from the start).
+    """
+    size = _size(part)[0]
+    try:
+        data = json.loads(part.with_name(part.name + ".chunks").read_text(encoding="utf-8"))
+        total, chunk = int(data["total"]), int(data["chunk"])
+        if data.get("v") != 1 or total <= 0 or chunk <= 0:
+            return size
+        pieces = -(-total // chunk)
+        done = {i for a, b in data["done"] for i in range(max(0, int(a)), min(int(b), pieces))}
+    except (OSError, ValueError, TypeError, KeyError):
+        return size
+    return min(sum(min((i + 1) * chunk, total) - i * chunk for i in done), size)
+
+
 def files_bytes(folder: Path, names: list[str]) -> int:
     """Bytes of the named files in a folder, counting what is downloaded so far.
 
-    A whole file counts as it is. Before that: its unfinished download (`<name>.part`), or for a file Strata fetches in
-    parts (Ling-3.2-Air, Strata 0.2.25: `<name>.part-01`, `<name>.part-02.part`, …) the parts, joined one after the other
-    into `<name>.joining`. That file is a copy on the disk, not more download, so it counts only where it is bigger
-    than the finished parts (a part already joined may be gone).
+    A whole file counts as it is. Before that: its unfinished download (`<name>.part`, its finished pieces:
+    part_bytes()), or for a file Strata fetches in parts (Ling-3.2-Air, Strata 0.2.25: `<name>.part-01`,
+    `<name>.part-02.part`, …) the parts, joined one after the other into `<name>.joining`. That file is a copy on the
+    disk, not more download, so it counts only where it is bigger than the finished parts (a part already joined may
+    be gone).
     """
     children = {p.name: p for p in _children(folder) if p.is_file()}
     total = 0
@@ -80,11 +105,11 @@ def files_bytes(folder: Path, names: list[str]) -> int:
             if rest is None or rest.endswith((".done", ".chunks", ".src")):
                 continue
             if rest.startswith(".part-") and rest.endswith(".part"):
-                running += _size(path)[0]
+                running += part_bytes(path)
             elif rest.startswith(".part-"):
                 finished += _size(path)[0]
             elif rest == ".part":
-                running += _size(path)[0]
+                running += part_bytes(path)
         joining = _size(children[name + ".joining"])[0] if name + ".joining" in children else 0
         total += max(finished, joining) + running
     return total

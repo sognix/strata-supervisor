@@ -13,6 +13,7 @@ from ..core import commands, logbuf
 from ..core.messages import maybe, strata_error, strata_info, supervisor_error, supervisor_info
 from ..core.ownership import Owner
 from ..host import memory
+from ..host.cpu import CpuLoad
 from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
@@ -51,11 +52,14 @@ def versions(env: dict[str, str] | None = None) -> dict:
 
 def _with_options(files: list[dict], row: dict, cfg: mc.ModelConfig) -> list[dict]:
     """The files a native build fetches with this config's options: no MTP sidecar with mtp off (Ling-3.2-Air,
-    Qwen4-35B-A3B), and for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on
+    Qwen4-35B-A3B), no DFlash 2 drafter with the drafter off (Inkling-2-Mini), and for Qwen4's .strata builds the PLE table chosen (q4 or q8) and the Loop file with Loop on
     (catalog.py option_files). Strata's plan for this computer stays where the config says nothing."""
     out = list(files)
     if cfg.family in mc.MTP_SIDECAR_FAMILIES and cfg.mtp == "off":
         out = [f for f in out if "-mtp." not in str(f.get("name", "")).lower()]
+    elif cfg.mtp == "off":
+        # `--drafting off`: setup does not fetch Inkling-2-Mini's drafter dflash2.safetensors (setup.py want_drafter)
+        out = [f for f in out if not str(f.get("name", "")).lower().startswith("dflash2.")]
     extra = row.get("option_files") or {}
     ple = extra.get(cfg.ple) if cfg.ple else None
     if isinstance(ple, dict) and isinstance(ple.get("bytes"), int):
@@ -96,11 +100,13 @@ class AppState:
     _own_cache: commands.Cached | None = field(default=None, repr=False)
     _trained_cache: commands.Cached | None = field(default=None, repr=False)
     _live_cache: commands.Cached | None = field(default=None, repr=False)
+    _cpu_load: CpuLoad | None = field(default=None, repr=False)
     _identified: dict = field(default_factory=dict, repr=False)     # folder path -> (own_models.folder_key, answer)
     _identify_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
         self._gpu_cache = commands.Cached(self._query_gpus, STATUS_CACHE_S)  # one nvidia-smi run per 2 s, not per tab
+        self._cpu_load = CpuLoad(self.cgroup_dir)  # the dashboard's Load line: this container's CPU time
         self._status_cache = commands.Cached(self._model_state, STATUS_CACHE_S)
         self._models_cache = commands.Cached(lambda: catalog.installed_models(self.strata_bin, self.runner), 30)
         self._trained_cache = commands.Cached(
@@ -204,6 +210,16 @@ class AppState:
         result = self.gpu_source.query()
         return {"gpus": [{**g.__dict__, "vram_free_mib": g.vram_free_mib} for g in result.gpus], "gpu_error": result.error}
 
+    def _placeholder_error(self, model: dict) -> str | None:
+        """The placeholder's error, unless Strata's server holds the port. Launcher.tick() tries to take the port back
+        every second after a launch, so it notices at once when the model is gone; while Strata serves the model that
+        bind fails as it should, and was logged as "Strata Supervisor error: Port … is busy" after every load
+        (2026-12-10). Strata's own state says whether its server runs (`ready`); in any other state a busy port is
+        reported (another program, or a server that did not go away)."""
+        if model.get("active") and model.get("state") == "ready":
+            return None
+        return self.placeholder.error
+
     def status(self) -> dict:
         r = self.report
         gpu_state = self._gpu_cache.get()
@@ -217,12 +233,13 @@ class AppState:
             "model": model,
             "unload": {"result": self.unload_result, "error": self.unload_error},
             "update_run": self._update_run(),
-            "placeholder": {"held": self.placeholder.held, "error": maybe(supervisor_error, self.placeholder.error, "placeholder"),
+            "placeholder": {"held": self.placeholder.held, "error": maybe(supervisor_error, self._placeholder_error(model), "placeholder"),
                             "port": r.port},
             "gpus": gpus, "gpu_error": gpu_error,
             "memory": memory.read_meminfo(self.meminfo),
             "limits": memory.memory_limits(self.cgroup_dir, self.meminfo),
             "container_memory": memory.container_usage(self.cgroup_dir),
+            "cpu_load": self._cpu_load.read(),
             "ports": {"api": r.port, "ui": r.ui_port},
             "versions": versions(),
         }

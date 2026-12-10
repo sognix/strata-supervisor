@@ -6,6 +6,12 @@
   --accent: #2563eb; --accent-bg: rgba(37, 99, 235, .08); --on-accent: #ffffff;
   --ok: #16a34a; --warn: #b45309; --bad: #dc2626; --idle: #c4c9d0;
   --logo-fg: #221e1f; --logo-green: #10b981;
+  /* phases of the loaded model in Strata's desktop app colours (tokens.css, monitor.css; Strata 0.2.29, user 2026-12-10):
+     reading info blue, writing and idle accent green, queued warn, error danger */
+  --phase-read: #0668c2; --phase-read-bg: #e8f4ff; --phase-read-bar: #0f97ff;
+  --phase-write: #0c8a60; --phase-write-bg: #ecfdf5; --phase-write-bar: #10b981;
+  --phase-wait: #8a5a00; --phase-wait-bg: #fff6e0;
+  --phase-error: #b01a2e; --phase-error-bg: #fdecee;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
@@ -14,6 +20,10 @@
   --accent: #6ea0ff; --accent-bg: rgba(110, 160, 255, .10); --on-accent: #0b1020;
   --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --idle: #4b5361;
   --logo-fg: #eef1f3; --logo-green: #34d399;
+  --phase-read: #7cc4ff; --phase-read-bg: rgba(58, 169, 255, .12); --phase-read-bar: #3aa9ff;
+  --phase-write: #4ade80; --phase-write-bg: rgba(52, 211, 153, .12); --phase-write-bar: #34d399;
+  --phase-wait: #f8c96a; --phase-wait-bg: rgba(245, 181, 61, .12);
+  --phase-error: #ff8a98; --phase-error-bg: rgba(255, 90, 110, .12);
 }
 * { box-sizing: border-box; }
 a { color: var(--accent); }
@@ -71,6 +81,10 @@ main { min-width: 0; display: flex; flex-direction: column; }
 .badge.acc, .badge.loading, .badge.unloading, .badge.starting { background: var(--accent-bg); color: var(--accent); }
 .badge.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 .badge.bad, .badge.failed, .badge.stale, .badge.unknown { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.badge.phase-read { background: var(--phase-read-bg); color: var(--phase-read); }
+.badge.phase-write { background: var(--phase-write-bg); color: var(--phase-write); }
+.badge.phase-wait { background: var(--phase-wait-bg); color: var(--phase-wait); }
+.badge.phase-error { background: var(--phase-error-bg); color: var(--phase-error); }
 .badge.plain { text-transform: none; letter-spacing: 0; font-family: var(--mono); font-weight: 500; }
 
 /* cards */
@@ -109,6 +123,9 @@ details.card[open] > summary .caret { transform: rotate(90deg); }
 .progress { font-size: 12px; color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .meter > div { height: 100%; background: var(--accent); transition: width .4s; }
+.meter.smooth > div { transition: width .5s ease-out; }  /* quick to the new value, soft at the end; well inside one poll (2 s, main.js tick) */
+.meter.phase-read > div { background: var(--phase-read-bar); }
+.meter.phase-write > div { background: var(--phase-write-bar); }
 
 /* buttons */
 button { font: inherit; display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: var(--text); cursor: pointer; font-weight: 600; }
@@ -257,7 +274,7 @@ details.group > summary .sub { color: var(--muted); font-size: 12px; }
 /* Dashboard: memory in one line (js/pages/dashboard.js, renderMemory); wraps only when the window is too narrow. */
 /* At most three fields in a row, a fourth starts the next row (user, 2026-12-05: two cards + RAM + swap). */
 .card-body.mem-line { display: flex; align-items: flex-start; gap: 22px; padding: 12px 18px; }
-.mem-title { font-weight: 650; color: var(--text); text-decoration: none; padding-top: 6px; }
+.mem-title { flex: none; width: 64px; font-weight: 650; color: var(--text); text-decoration: none; padding-top: 6px; }  /* one width for Load and Memory: their grids line up */
 .mem-title:hover { text-decoration: underline; }
 .mem-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 22px; }
 @media (max-width: 1100px) { .mem-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

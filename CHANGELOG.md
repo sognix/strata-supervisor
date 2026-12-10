@@ -3,6 +3,17 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.0.14] - 2026-12-10
+
+Built on Strata `0.2.29`.
+
+- The dashboard now shows a Load line with the current GPU and CPU usage of the container.
+- The dashboard's live model card now uses color-coded badges and progress bars for the model's phase (same colors as strate-desktop-app).
+- The dashboard's progress bar now includes a second bar showing the total download size of all files in the build, which is useful when Strata's own progress line does not cover all files.
+- Fixed an issue where the dashboard showed a "Port is busy" error banner while a model was loaded and running.
+- The Models page now shows the correct download progress for files that are being downloaded in multiple pieces.
+- The download size shown in the model picker and settings form now correctly excludes the DFlash 2 drafter file when the drafter is turned off for Inkling-2-Mini.
+
 ## [v1.0.13] - 2026-12-08
 
 Built on Strata `0.2.29`.
@@ -17,7 +28,7 @@ Built on Strata `0.2.29`.
 Built on Strata `0.2.28`.
 
 - Qwen4-35B-A3B models now support up to 64 parallel requests on NVIDIA and AMD builds with the latest engine, whereas older builds remain limited to one request at a time.
-- The dashboard and model settings now correctly indicate whether a specific Qwen4-35B-A3B build can process images, based on the installed engine version.
+- The dashboard and model settings now correctly indicate whether a specific Qwen4-35B-A3B build can process images, based on what Strata reports for each build.
 - Fixed an issue where the model list did not update immediately after a launch finished, ensuring newly downloaded models appear in the catalog right away.
 - The dashboard now shows a model as "on disk" if its files are present, even if Strata's internal "installed" status is temporarily out of sync.
 - Added screenshots to the Unraid template for the dashboard, chat, model configs, model page, and settings.
@@ -26,7 +37,7 @@ Built on Strata `0.2.28`.
 
 Built on Strata `0.2.27`.
 
-- Improved the layout of the memory section on the dashboard to use a responsive grid, ensuring better alignment and readability on smaller screens.
+- Fixed the memory line on the dashboard overlapping with long card names (e.g. two NVIDIA cards): at most three fields per row now, long names are cut with "…".
 
 ## [v1.0.10] - 2026-12-05
 
@@ -132,7 +143,7 @@ Built on Strata `0.2.16`.
 
 Built on Strata `0.2.13`.
 
-- Added new model options to the catalog, including ISTA-DAS Coder and three NVFP4 variants.
+- Display names for Strata's new models ISTA-DAS Coder and the three NVFP4 versions.
 
 ## [v1.0.0] - 2026-11-07
 
