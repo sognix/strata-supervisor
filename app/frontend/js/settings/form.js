@@ -1,0 +1,151 @@
+// The settings form (edit and new), DESIGN.md sections 1 to 4. Each section is a module of its own (model, run, cards,
+// memory, advanced); this one joins them: the shared context, the sync when the version changes, Save and Plan.
+//
+// ctx, shared by the sections:
+//   cfg, entry, name, cat   the saved settings (with defaults), its /api/models entry, its name, Strata's catalog
+//   row, engine             the chosen version's catalog row and engine kind (catalog.js, ENGINES), set by sync()
+//   familyControls          family option name -> its input (fields.js, familyFields)
+//   model, run, cards, memory, advanced, checks   the sections
+//   sync(), formConfig()    below
+import { state } from "../state.js";
+import { api, refreshModels } from "../api.js";
+import { el, go, cardHead } from "../dom.js";
+import { DEFAULTS, ENGINES, FAMILY_OPTIONS, configEntry, engineOf } from "../catalog.js";
+import { defaultRoles } from "../estimate.js";
+import { renderPlan } from "../plan-view.js";
+import { deleteConfig, setCrumb, showView } from "../shell.js";
+import { modelSection } from "./model.js";
+import { runSection } from "./run.js";
+import { cardsSection } from "./cards.js";
+import { memorySection } from "./memory.js";
+import { advancedSection } from "./advanced.js";
+import { formChecks } from "./checks.js";
+
+export function settingsForm(body, name, entry) {
+  const status = state.status;
+  const cfg = { ...DEFAULTS, ...((entry && entry.config) || {}) };
+  if (!entry && status && status.gpus.length) cfg.gpu_roles = defaultRoles();
+  const ctx = {
+    cfg, entry, name,
+    cat: state.models ? state.models.catalog : { rows: [], contexts: [], error: null },
+    row: null, engine: ENGINES.flash, familyControls: {},
+  };
+  let syncedKey = null;  // what sync() last set the form up for
+
+  ctx.model = modelSection(ctx);
+  ctx.run = runSection(ctx);
+  ctx.cards = cardsSection(ctx);
+  ctx.memory = memorySection(ctx);
+  ctx.advanced = advancedSection(ctx);
+
+  const planBox = el("div", { class: "col-8" });
+  const planCard = el("section", { class: "card hidden" }, cardHead({ title: "Plan", hint: "what loading these settings would need" }),
+    el("div", { class: "card-body" }, planBox));
+  const err = el("span", { class: "error-text" });
+  const planBtn = el("button", { type: "button", class: "big", onclick: plan }, "Plan");
+  const loaded = entry && status && status.model.active === name;
+  const form = el("form", { autocomplete: "off", novalidate: true },
+    loaded ? el("div", { class: "banner note" }, "This model is loaded. Saved changes apply at its next load.") : null,
+    ctx.model.node, ctx.run.node, ctx.cards.node, ctx.memory.node, ctx.advanced.node, planCard,
+    el("div", { class: "actionbar" }, el("button", { type: "submit", class: "primary big" }, "Save"), planBtn, err,
+      el("span", { class: "hint" }, entry ? "Saved changes apply at the next load." : "Nothing is loaded until you press Load on the model page.")),
+    ctx.run.contexts);
+  body.append(form);
+  if (entry) {
+    body.append(el("div", { class: "danger-zone" }, el("div", { class: "grow" }, el("strong", {}, "Delete these settings"),
+      el("div", { class: "hint" }, "Removes only the settings file. The model files in /data stay.")),
+      el("button", { class: "danger", disabled: status && status.model.active === name, onclick: () => deleteConfig(name) }, "Delete")));
+  }
+  ctx.checks = formChecks(ctx, err);
+
+  /**
+   * The chosen version decides what the form offers (catalog.js, ENGINES): Qwen3.6 and the native families have no
+   * RAM modes or VRAM reserve, some engines no KV format, their own drafter, parallel limit and cards. Runs when the
+   * version changes; does nothing while the engine and the build's own figures stay the same.
+   */
+  ctx.sync = () => {
+    const row = ctx.model.row();
+    const engine = engineOf(row);
+    // Qwen4-35B-A3B: pictures and parallel requests differ per build (catalog row, Strata 0.2.28), so they are part of the key.
+    const key = `${engine.id}|${row && row.reads_pictures}|${row && row.parallel_max}`;
+    if (key === syncedKey) return;
+    syncedKey = key;
+    ctx.row = row;
+    ctx.engine = engine;
+    ctx.run.sync(engine, row);
+    ctx.memory.sync(engine);
+    // The family's own options: only those of the chosen family are shown and sent (formConfig).
+    for (const node of form.querySelectorAll("[data-family-kind]")) node.classList.toggle("hidden", node.dataset.familyKind !== engine.id);
+    ctx.cards.sync();
+  };
+
+  /** The settings as the form shows them now, as /api/models/<name> takes them. */
+  ctx.formConfig = () => ({
+    ...ctx.model.values(),
+    ...ctx.run.values(ctx.engine),
+    ...ctx.cards.values(),
+    ...ctx.memory.values(ctx.engine),
+    ...ctx.advanced.values(),
+    // the options of the chosen family; every other family's stay empty (model_config refuses them)
+    ...Object.fromEntries(Object.entries(FAMILY_OPTIONS).flatMap(([kind, opts]) => opts.map((o) => {
+      const raw = kind === ctx.engine.id ? ctx.familyControls[o.name].value.trim() : "";
+      return [o.name, o.number ? Number(raw || 0) : raw];
+    }))),
+  });
+
+  /** All checks, then the name and the settings. */
+  function checked() {
+    const c = ctx.formConfig();
+    ctx.checks.checkAll(c);
+    return [ctx.model.targetName(), c];
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    try {
+      const [target, c] = checked();
+      if (!entry && configEntry(target)) {
+        throw Object.assign(new Error(`Settings named ${target} already exist.`), { field: ctx.model.fields.nameInput });
+      }
+      await api(`/api/models/${target}`, c);
+      err.textContent = "";
+      await refreshModels();
+      go(`#/configs/${target}`);
+    } catch (e) { ctx.checks.showError(e); }
+  }
+
+  async function plan() {
+    planBtn.disabled = true;
+    try {
+      const [target, c] = checked();
+      err.textContent = "";
+      planCard.classList.remove("hidden");
+      planBox.replaceChildren(el("span", { class: "muted" }, "Asking Strata…"));
+      renderPlan(planBox, await api(`/api/models/${target}/plan`, { config: c }));
+      planCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (e) { ctx.checks.showError(e); }
+    finally { planBtn.disabled = false; }
+  }
+
+  // Listeners: the checks first, so a field is marked before the code that reads the mark runs (run.js, context).
+  ctx.checks.wire();
+  form.addEventListener("submit", save);
+  ctx.model.wire();
+  ctx.run.wire();
+  ctx.memory.wire();
+  for (const n of ctx.run.estimateInputs) n.addEventListener("input", ctx.memory.updateEstimates);
+  ctx.model.start();
+  ctx.model.renderSource();
+  ctx.memory.renderRam(cfg.ram_mode);
+  ctx.cards.render();
+  ctx.model.openPicker();
+  return null;
+}
+
+export function newConfigPage() {
+  setCrumb({ text: "Model configs", href: "#/configs" }, { text: "New config" });
+  const body = el("div", { class: "stack" });
+  showView(body);
+  settingsForm(body, "", null);
+  return null;
+}

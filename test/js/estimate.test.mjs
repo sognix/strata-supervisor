@@ -1,0 +1,146 @@
+// The page's pure parts: engine kinds, catalog lookups, roles and memory estimates. No DOM, no npm:
+//   node --test test/js/*.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { state } from "../../app/frontend/js/state.js";
+import { engineOf, kvChoices, maxParallel, drafterFact, catalogRow, downloadGb, groupOf, versionLabel, suggestName,
+  FLASH_KV } from "../../app/frontend/js/catalog.js";
+import { parseRoles, defaultRoles, engineOrder, memoryEstimate, fitOf, ramEstimates, conversationCapGib, EST,
+  PIN_HEADROOM_GIB } from "../../app/frontend/js/estimate.js";
+import { contextTokens, GIB } from "../../app/frontend/js/units.js";
+
+const MIB = 1024 ** 2;
+const flash = { family: "qwen", model: "Q2_0", experts_gb: 60, folder: "Q2_0" };
+const q36 = { family: "qwen36", model: "UD-Q4_K_XL", own_path: true, experts_gb: 18.75,
+  context_fit: { fixed_gb: 3, bytes_per_token: 47104 } };
+const inkling = { family: "inkling-2-mini", model: "SQ-10", native: "inkling", folder: "inkling-2-mini",
+  native_fit: { context: 32768, mode: "cross_tier_ssd", placement: { vram_gb: 10, ram_gb: 5, ssd_gb: 1 } },
+  files: [{ name: "Inkling-2-Mini-SQ-10.strata", bytes: 9e9 }, { name: "Inkling-2-Mini-Vision-v2.strata", bytes: 1e9 }] };
+const qwen4 = { family: "qwen4-35b-a3b", model: "Compact", native: "qwen4", parallel_max: 1, reads_pictures: false,
+  native_fit: { context: 65536, mode: "drive", placement: { vram_gb: 20, ram_gb: 30 } },
+  files: [{ name: "Q-Compact.strata", bytes: 8e9 }, { name: "Q-Compact-mtp.strata", bytes: 1e9 }, { name: "Q-PLE-Q8_0.gguf", bytes: 20e9 }],
+  option_files: { q4: { name: "Q-PLE-Q4.gguf", bytes: 11e9 } } };
+
+function setup({ gpus = [{ index: 0, name: "A", vram_total_mib: 24576, vram_used_mib: 0 }], ramGib = 48, active = null } = {}) {
+  state.models = { configs: [], catalog: { rows: [flash, q36, inkling, qwen4], contexts: [] } };
+  state.status = { gpus, model: { active }, checks: { backend: "hip" },
+    limits: { ram_bytes: ramGib * GIB, swap_bytes: 8 * GIB, ram_from: "container", swap_from: "host" } };
+  state.idleVramUsed = {};
+}
+
+test("engine kinds and what they allow", () => {
+  setup();
+  assert.equal(engineOf(null).id, "flash");
+  assert.equal(engineOf(q36).id, "own");
+  assert.equal(engineOf(inkling).id, "inkling");
+  assert.equal(engineOf({ native: "newkind" }).native, true);  // a kind this UI does not know yet: native rules
+  assert.equal(kvChoices(flash, "cuda"), FLASH_KV);
+  assert.equal(kvChoices({ native: "hy4" }, "cuda"), null);
+  assert.deepEqual(kvChoices(inkling, "hip").map(([v]) => v), ["", "fp16", "fp8"]);
+  assert.deepEqual(kvChoices(inkling, "cuda").map(([v]) => v), ["", "fp16", "fp8", "k8v8", "k8v4"]);
+  assert.ok(!kvChoices(qwen4, "hip").some(([v]) => v === "fp8"));
+  assert.ok(kvChoices(qwen4, "cuda").some(([v]) => v === "fp8"));
+  assert.equal(engineOf(inkling).cardLimit("cuda"), 4);
+  assert.equal(engineOf(inkling).cardLimit("hip"), 2);
+  assert.equal(engineOf(q36).oneCard, true);
+  assert.equal(engineOf({ native: "ling32" }).oneCard, true);
+  assert.equal(engineOf(inkling).oneCard, false);
+});
+
+test("parallel limits: the build's own figure beats the engine's", () => {
+  assert.equal(maxParallel(flash), 8);
+  assert.equal(maxParallel(inkling), 64);
+  assert.equal(maxParallel({ native: "hy4" }), 1);
+  assert.equal(maxParallel(qwen4), 1);
+  assert.equal(maxParallel({ ...flash, parallel_max: 2 }), 8);  // only native builds bring their own
+});
+
+test("drafter line of the overview", () => {
+  assert.deepEqual(drafterFact(flash, ""), ["Draft layer", "Strata's choice"]);
+  assert.deepEqual(drafterFact({ native: "hy4" }, ""), ["Drafter", "on (built into the model file)"]);
+  assert.deepEqual(drafterFact(inkling, ""), ["Drafter", "Strata's choice (measured at the first start)"]);
+  assert.deepEqual(drafterFact(inkling, "off"), ["Drafter", "off"]);
+  assert.deepEqual(drafterFact(qwen4, "on"), ["MTP file", "on"]);
+  assert.deepEqual(drafterFact(qwen4, ""), ["MTP file", "Strata's choice (auto)"]);
+});
+
+test("catalog lookups, names and download sizes", () => {
+  setup();
+  assert.equal(catalogRow({ family: "qwen", model: "q2_0" }), flash);
+  assert.equal(catalogRow({ family: "", model: "SQ-10" }), inkling);   // unique version: the family may be empty
+  assert.equal(groupOf(q36).title, "Qwen3.6-35B-A3B");
+  assert.equal(versionLabel(flash), "Fastest");
+  assert.equal(suggestName(inkling, "32k"), "inkling-2-mini-sq-10-32k");
+  assert.equal(downloadGb(inkling, { vision: "on" }), 10);
+  assert.equal(downloadGb(inkling, { vision: "off" }), 9);
+  assert.equal(downloadGb(qwen4, { vision: "off", mtp: "off", ple: "q4" }), 19);
+});
+
+test("card roles: helpers first, main last", () => {
+  setup({ gpus: [{ index: 0, name: "small", vram_total_mib: 16384 }, { index: 1, name: "big", vram_total_mib: 24576 }] });
+  assert.deepEqual(parseRoles("0=helper, 1=main,"), { 0: "helper", 1: "main" });
+  assert.equal(defaultRoles(), "0=helper,1=main");
+  assert.deepEqual(engineOrder("0=main,1=helper").map((g) => g.index), [1, 0]);
+  assert.deepEqual(engineOrder("0=off,1=main").map((g) => g.index), [1]);
+});
+
+test("contexts", () => {
+  assert.equal(contextTokens("32k"), 32768);
+  assert.equal(contextTokens("1M"), 1048576);
+  assert.equal(contextTokens("4096"), 4096);
+  assert.equal(contextTokens("nonsense"), 32768);
+});
+
+test("Flash-Next estimate follows the cards, the reserve and the other programs' VRAM", () => {
+  setup();
+  const cfg = { family: "qwen", model: "Q2_0", context: "32k", kv: "int8", parallel: 1, mtp: "", gpu_roles: "0=main",
+    vram_reserve_mib: null, ram_budget_gib: 10 };
+  const est = memoryEstimate(cfg);
+  // one card: 24 GiB less the default reserve and the part after the cache, less dense weights, one session, draft layer
+  const session = (121 + 32768 * 13 * 1056 * 1.054 / MIB) / 1024;
+  const free = (24576 - EST.reserveMib) / 1024 - EST.afterCacheGib;
+  const onCards = free - EST.denseGib - session - EST.mtpGib;
+  assert.ok(Math.abs(est.onCards - onCards) < 1e-9);
+  assert.equal(est.ramExperts.normal, 60);
+  assert.equal(est.ramExperts.budget, 10);
+  assert.equal(est.ramExperts["mmap-experts"], 0);
+  assert.equal(est.total("normal"), 60 + conversationCapGib() + EST.baseGib);
+  // the same card with 4 GiB used by another program while idle holds 4 GiB less
+  setup({ gpus: [{ index: 0, name: "A", vram_total_mib: 24576, vram_used_mib: 4096 }] });
+  assert.ok(Math.abs(memoryEstimate(cfg).onCards - (onCards - 4)) < 1e-9);
+  // with a model loaded, the idle figure counts, not what the loaded model uses now
+  setup({ gpus: [{ index: 0, name: "A", vram_total_mib: 24576, vram_used_mib: 20000 }], active: "x" });
+  assert.ok(Math.abs(memoryEstimate(cfg).onCards - onCards) < 1e-9);
+  assert.equal(memoryEstimate({ family: "nope", model: "nope" }), null);
+});
+
+test("conversation cache cap: a quarter of the RAM, at least 8 GiB, at most 128", () => {
+  setup({ ramGib: 16 });
+  assert.equal(conversationCapGib(), 8);
+  setup({ ramGib: 64 });
+  assert.equal(conversationCapGib(), 16);
+  setup({ ramGib: 1024 });
+  assert.equal(conversationCapGib(), 128);
+});
+
+test("fit verdicts", () => {
+  const cfg = { family: "qwen", model: "Q2_0", context: "32k", kv: "int8", parallel: 1, gpu_roles: "0=main" };
+  setup({ ramGib: 256 });
+  assert.equal(fitOf(cfg).level, "ok");
+  setup({ ramGib: 48 });
+  assert.equal(fitOf(cfg).level, "slow");   // more experts than RAM, but cards + RAM + swap hold them
+  setup({ ramGib: 8 });
+  assert.equal(fitOf(cfg).level, "no");
+  // native: Strata's own verdict ("cross_tier_ssd" reads from the SSD)
+  setup({ ramGib: 48 });
+  assert.equal(fitOf({ family: "inkling-2-mini", model: "SQ-10" }).level, "slow");
+  assert.equal(ramEstimates({ family: "inkling-2-mini", model: "SQ-10" }), null);   // no RAM modes
+  // own path: every expert in RAM when they do not all fit on the main card, page-locked with headroom
+  setup({ ramGib: 48, gpus: [{ index: 0, name: "A", vram_total_mib: 8192 }] });
+  const own = fitOf({ family: "qwen36", model: "UD-Q4_K_XL", context: "32k", gpu_roles: "0=main" });
+  assert.equal(own.level, "ok");
+  assert.match(own.text, new RegExp(`About ${(18.75 + EST.baseGib + PIN_HEADROOM_GIB).toFixed(1)} GiB RAM needed`));
+  // without the container's RAM there is no verdict
+  state.status.limits = {};
+  assert.equal(fitOf(cfg), null);
+});

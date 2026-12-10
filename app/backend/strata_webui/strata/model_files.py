@@ -9,7 +9,7 @@ picture reader, Inkling-2-Mini's drafter dflash2.safetensors, Strata 0.2.23), so
 can go while the others and the shared files stay. Files an older Strata wrote stay there (Inkling-2-Mini's 0.2.22 picture
 reader and SQ-20, still used; its old drafters mtp.safetensors and the DSpark GGUF, no longer used); the Models page tells them apart.
 An unfinished download (<file>.part with .part.chunks and .part.src, or the parts of a file fetched in pieces) is one
-entry of kind "partial" under the name of the file it becomes, deleted as a whole. The page groups the files of such a family folder by build (app.js).
+entry of kind "partial" under the name of the file it becomes, deleted as a whole. The page groups the files of such a family folder by build (js/pages/model-files.js).
 Own GGUF files are the folders in /models. Strata has no delete command, so this module deletes, but only an entry
 it listed itself, never a path from outside, and never while a model runs.
 """

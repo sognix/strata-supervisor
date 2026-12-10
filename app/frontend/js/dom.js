@@ -1,0 +1,100 @@
+// DOM helpers and the shared building blocks (DESIGN.md, section 5: shared classes, no per-page styles).
+// Text from the server always goes in through textContent; innerHTML is only used for the constant icons below.
+
+export const $ = (id) => document.getElementById(id);
+export const go = (hash) => { location.hash = hash; };
+
+export const ICONS = {
+  dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="13" y="3" width="8" height="6" rx="1.5"/><rect x="3" y="15" width="8" height="6" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/></svg>',
+  models: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
+  logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>',
+  chip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>',
+  theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg>',
+  sidebar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4.5v15l12-7.5z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/></svg>',
+  // a round arrow that turns, green, while Strata's setup downloads a newer file (style.css, .spin)
+  busy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></svg>',
+  disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.8" fill="currentColor"/></svg>',
+  caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
+};
+
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+export function icon(name) {
+  const span = el("span", { "data-icon": name });
+  span.innerHTML = ICONS[name]; // constant markup, never server data
+  return span;
+}
+
+/** A link that opens in a new tab without giving the page access to this one. */
+export const external = (href, ...children) => el("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...children);
+
+export function setPre(pre, lines, emptyText) {
+  const text = lines.length ? lines.join("\n") : emptyText;
+  // Same text: leave the node alone, so a selection in the log survives the 2 s poll.
+  if (pre.textContent === text) return;
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  pre.textContent = text;
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+export const badge = (text, kind = "") => el("span", { class: "badge " + kind }, text);
+export const banner = (kind, ...children) => el("div", { class: "banner " + kind }, ...children);
+
+/** Card header: optional number in a blue circle, bold title, extra nodes, grey hint on the right. */
+export function cardHead({ num, title, hint, big, extra = [] }) {
+  return el("div", { class: "card-head" },
+    num ? el("span", { class: "num" }, num) : null,
+    title !== undefined ? el("h2", { class: big ? "big" : "" }, title) : null,
+    ...extra,
+    hint ? el("span", { class: "hint" }, hint) : null);
+}
+
+export function card(head, ...body) {
+  const parts = body.filter((x) => x !== null && x !== undefined && x !== false);
+  return el("section", { class: "card" }, cardHead(head), parts.length ? el("div", { class: "card-body" }, ...parts) : null);
+}
+
+/** A row of chips with one chosen. Options are [id, label, small text]. */
+export function chips(options, current, onpick) {
+  return el("div", { class: "seg" }, ...options.map(([id, label, small]) =>
+    el("a", { class: "chip" + (id === current ? " on" : ""), role: "button", onclick: () => onpick(id) },
+      label, small ? el("small", {}, small) : null)));
+}
+
+/** A labelled form field: short bold label, the input, a small grey explanation below. */
+export function field(label, input, explain) {
+  return el("label", { class: "f" }, el("b", {}, label), input, explain ? el("i", {}, explain) : null);
+}
+
+export function facts(rows) {
+  return el("dl", { class: "facts" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v instanceof Node ? v : String(v))]));
+}
+
+export function meter(pct) {
+  return el("div", { class: "meter" }, el("div", { style: `width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%` }));
+}
+
+/** A tile with a title, badges on the right, a line of text and an optional bar (dashboard, Hardware page). */
+export const tile = (title, badges, text, bar) => el("div", { class: "tile" },
+  el("div", { class: "h" }, title, el("span", { class: "grow" }), ...badges), el("p", {}, text), bar);

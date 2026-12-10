@@ -22,7 +22,7 @@ body { font: 14px/1.45 "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-s
 .app { --side-w: 240px; display: grid; grid-template-columns: var(--side-w) 1fr; min-height: 100vh; }
 .app.collapsed { grid-template-columns: 0 1fr; }
 .app.collapsed aside, .app.collapsed .side-grip { display: none; }
-/* drag handle on the sidebar's right edge: changes its width (app.js, sidebar width) */
+/* drag handle on the sidebar's right edge: changes its width (js/main.js, sidebar width) */
 .side-grip { position: fixed; top: 0; left: calc(var(--side-w) - 3px); width: 6px; height: 100vh; cursor: col-resize; z-index: 5; }
 .side-grip:hover, .side-grip.dragging { background: var(--accent-bg); }
 
@@ -32,7 +32,7 @@ aside { background: var(--side); border-right: 1px solid var(--line); display: f
 .brand svg { width: 34px; height: 34px; flex: none; }
 .brand .ring { stroke: var(--logo-fg); } .brand .bar { fill: var(--logo-fg); }
 .brand .stem { stroke: var(--logo-green); } .brand .mid { fill: var(--logo-green); }
-/* The red "!" on the logo while the server does not answer, like the tab icon (app.js, setTabOffline). */
+/* The red "!" on the logo while the server does not answer, like the tab icon (js/shell.js, setTabOffline). */
 .brand .offline-badge { display: none; } body.offline .brand .offline-badge { display: inline; }
 .brand .offline-badge .dot { fill: #dc2626; stroke: var(--side); stroke-width: 2; } .brand .offline-badge .mark { fill: #fff; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; color: var(--text); text-decoration: none; }
@@ -96,6 +96,16 @@ details.card[open] > summary .caret { transform: rotate(90deg); }
 .row .title { font-weight: 600; }
 .row .sub { color: var(--muted); font-size: 12px; }
 .grow { flex: 1; min-width: 0; }
+/* Layout helpers instead of inline styles (DESIGN.md, section 5): a column with a gap, a row of controls, a three-column table. */
+.col-4 { display: grid; gap: 4px; } .col-6 { display: grid; gap: 6px; } .col-8 { display: grid; gap: 8px; } .col-12 { display: grid; gap: 12px; }
+.line { display: flex; align-items: center; gap: 10px; }
+.seg.inline { gap: 6px; align-items: center; }
+.flush { margin: 0; }
+.pre-wrap { white-space: pre-wrap; }
+.table3 { display: grid; grid-template-columns: max-content 1fr 1fr; gap: 7px 24px; }
+.thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+.rows > .row.static { cursor: default; }
+.row-progress { width: 280px; display: grid; gap: 4px; }
 .progress { font-size: 12px; color: var(--muted); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .meter > div { height: 100%; background: var(--accent); transition: width .4s; }
@@ -195,7 +205,7 @@ textarea { min-height: 70px; }
 .error-text { color: var(--bad); }
 @media (max-width: 760px) { .logs.two { grid-template-columns: 1fr; } }
 
-/* changelog dialog (app.js, showChangelog) */
+/* changelog dialog (js/changelog.js, showChangelog) */
 dialog.changelog { width: min(720px, calc(100vw - 32px)); max-height: min(80vh, 900px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); display: flex; flex-direction: column; }
 dialog.changelog:not([open]) { display: none; }
 dialog.changelog::backdrop { background: rgba(0, 0, 0, .45); }
@@ -244,7 +254,7 @@ details.group > .rows > .row { padding-left: 46px; }
 details.group > .rows > .row:first-child { border-top: 1px solid var(--line); }
 details.group > summary .title { font-weight: 600; }
 details.group > summary .sub { color: var(--muted); font-size: 12px; }
-/* Dashboard: memory in one line (app.js, renderMemory); wraps only when the window is too narrow. */
+/* Dashboard: memory in one line (js/pages/dashboard.js, renderMemory); wraps only when the window is too narrow. */
 /* At most three fields in a row, a fourth starts the next row (user, 2026-12-05: two cards + RAM + swap). */
 .card-body.mem-line { display: flex; align-items: flex-start; gap: 22px; padding: 12px 18px; }
 .mem-title { font-weight: 650; color: var(--text); text-decoration: none; padding-top: 6px; }

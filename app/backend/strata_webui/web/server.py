@@ -32,6 +32,8 @@ MAX_REQUEST_BODY = 256 * 1024
 NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete))?")
 
 LOG_ROUTE = re.compile(r"/api/logs/([^/]+)")
+# The page's modules (app/frontend/js): lowercase names and folders only, so no "..", no hidden file, nothing but .js.
+JS_ROUTE = re.compile(r"/js/((?:[a-z0-9-]+/)*[a-z0-9-]+\.js)")
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -58,8 +60,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         if content_type.startswith("text/html"):
-            # img-src data: for the test chat's pictures, which the page reads into data: URLs (app.js, chatTab), and
-            # for the offline tab icon the page builds from logo.svg (app.js, setTabOffline)
+            # img-src data: for the test chat's pictures, which the page reads into data: URLs (js/pages/chat.js), and
+            # for the offline tab icon the page builds from logo.svg (js/shell.js, setTabOffline)
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
         if self.close_connection:
@@ -137,8 +139,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 self._send(200, (FRONTEND / "index.html").read_bytes(), "text/html; charset=utf-8")
-            elif path == "/app.js":
-                self._send(200, (FRONTEND / "app.js").read_bytes(), "text/javascript; charset=utf-8")
+            elif JS_ROUTE.fullmatch(path) and (FRONTEND / "js" / path[len("/js/"):]).is_file():
+                self._send(200, (FRONTEND / "js" / path[len("/js/"):]).read_bytes(), "text/javascript; charset=utf-8")
             elif path == "/style.css":
                 self._send(200, (FRONTEND / "style.css").read_bytes(), "text/css; charset=utf-8")
             elif path == "/logo.svg":
