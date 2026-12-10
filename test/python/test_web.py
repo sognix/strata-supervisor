@@ -133,6 +133,24 @@ class WebTest(unittest.TestCase):
         self.assertIn(b"<svg", response.read())
         conn.close()
 
+    def test_page_modules(self) -> None:
+        """The page's modules come from app/frontend/js and nowhere else."""
+        def get(path: str) -> tuple[int, str, bytes]:
+            conn = http.client.HTTPConnection("127.0.0.1", self.report.ui_port, timeout=5)
+            try:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                return response.status, response.getheader("Content-Type", ""), response.read()
+            finally:
+                conn.close()
+        status, kind, body = get("/js/main.js")
+        self.assertEqual((status, kind), (200, "text/javascript; charset=utf-8"))
+        self.assertIn(b"import", body)
+        self.assertEqual(get("/js/pages/dashboard.js")[0], 200)
+        for path in ("/js/missing.js", "/js/../index.html", "/js/%2e%2e/index.html", "/js/../../backend/strata_webui/web/server.py",
+                     "/js/.hidden.js", "/js/Main.js", "/js/main.css", "/js/pages", "/app.js"):
+            self.assertEqual(get(path)[0], 404, path)
+
     def test_changelog_route_and_seen(self) -> None:
         root = Path(self._tmp.name)
         (root / "CHANGELOG.md").write_text("# Changelog\n\n## [v1.0.5] - 2026-11-23\n\n- New.\n\n## [v1.0.4] - 2026-11-22\n\n- Old.\n")

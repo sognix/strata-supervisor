@@ -11,8 +11,9 @@ changes, please open an issue first so we can agree on the approach before you p
     GGUF headers, model files, engine log
   - `strata_webui/web/` - JSON API (`api.py`) and HTTP server (`server.py`)
   - `strata_webui/core/` - command runner, caches, log buffer
-- `app/frontend/` - plain HTML/CSS/JavaScript, no build step, no frameworks.
+- `app/frontend/` - plain HTML/CSS and JavaScript modules (`js/`), no build step, no frameworks.
 - `test/python/` - unit tests with a fake `strata` CLI (`test/python/fake_strata.py`).
+- `test/js/` - tests of the page's modules that need no browser (`node --test test/js/*.test.mjs`).
 - `test/unraid/` - testing the Unraid template and its tag selection without Community Applications.
 - `Dockerfile` - the image; `.github/workflows/build.yml` tests, builds and publishes it.
 - `renovate.json` - Renovate opens a pull request when Strata publishes a new version
@@ -25,6 +26,7 @@ changes, please open an issue first so we can agree on the approach before you p
 
 ```sh
 python3 -m unittest discover -s test/python          # unit tests with the fake strata CLI
+node --test test/js/*.test.mjs                        # the page's estimates and engine rules, no browser, no npm
 python3 test/python/dev_run.py /tmp/strata-dev       # whole supervisor without Docker: UI on :18081, API on :18080
 ```
 

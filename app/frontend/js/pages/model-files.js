@@ -1,0 +1,258 @@
+// The Models page: the files on disk, Strata's downloads and the own GGUF folders, with update and delete.
+import { state } from "../state.js";
+import { api, refreshModels } from "../api.js";
+import { el, icon, badge, cardHead } from "../dom.js";
+import { GIB, gib } from "../units.js";
+import { catalogRow, groupOf, nativeKind, rowTitle } from "../catalog.js";
+import { setCrumb, showView, addNote } from "../shell.js";
+
+const UPDATING_TITLE = "Updating: Strata's setup is downloading the newer file";
+
+// "Strata info: text" as two lines: who says it, bold, then the text (core/messages.py prefixes).
+function taggedBlock(text) {
+  const m = /^(Strata(?: Supervisor)? (?:info|error):)\s*(.*)$/s.exec(text || "");
+  return m ? el("div", {}, el("b", {}, m[1]), el("div", {}, m[2])) : el("div", {}, text);
+}
+const updateInfo = (entry) => el("div", { class: "info-box" }, ...[entry.update.strata, entry.update.supervisor].map(taggedBlock));
+const configs = () => (state.models ? state.models.configs : []);
+const sizeOf = (entries) => entries.reduce((n, e) => n + e.size_bytes, 0);
+
+export function modelFilesPage() {
+  setCrumb({ text: "Models" });
+  const box = el("div", { class: "stack" });
+  showView(box);
+  let data = null;
+  let error = null;
+  let wasRunning = false;
+  const openShared = new Set();  // folders whose shared files are unfolded, kept across the 2 s refresh
+  const self = { update: render };
+
+  async function load() {
+    try { data = await api("/api/model-files"); error = null; } catch (e) { error = e.message; }
+    render();
+    // While Strata's setup downloads a newer file, read the page again every 2 s; when it ends, the model list too.
+    const running = updateRunning();
+    if (running) setTimeout(() => { if (state.view === self) load(); }, 2000);
+    else if (wasRunning) await refreshModels();
+    wasRunning = running;
+  }
+
+  const updateRunning = () => Boolean(data && data.update_run && data.update_run.running);
+  const updatingNow = (entry) => updateRunning() && data.update_run.label === entry.name;
+  /** Why the buttons are greyed, or "": a model is loaded, the folder is read-only, or Strata's setup is updating files. */
+  function blockedText(readOnly = "") {
+    const m = state.status && state.status.model;
+    const busy = m && (m.active || m.busy || m.launch_running);
+    return busy ? "Unload the model first." : readOnly || (updateRunning() ? "Strata's setup is updating model files." : "");
+  }
+
+  /** The green update arrow of a file with a newer one at Strata (a spinning arrow while its setup runs). */
+  function updateButton(entry, blocked) {
+    if (updatingNow(entry)) {
+      return el("button", { class: "icon ok updating", title: UPDATING_TITLE, disabled: true }, el("span", { class: "spin" }, icon("busy")));
+    }
+    return el("button", { class: "icon ok", title: blocked || "Update: download the newer file", disabled: Boolean(blocked),
+      onclick: () => update(entry) }, icon("download"));
+  }
+
+  async function update(entry) {
+    const u = entry.update;
+    const text = `${u.strata}\n\n${u.supervisor}\n\nRun Strata's setup for ${u.family} ${u.model} now? It downloads the newer `
+      + `file; ${entry.name} stays until you delete it.`;
+    if (!confirm(text)) return;
+    try { await api("/api/model-files/update", { path: entry.path }); await load(); } catch (e) { alert(e.message); }
+  }
+
+  async function remove(entry, list) {
+    const pack = entry.pack ? ` and its prepared data ${entry.pack} (${gib((entry.pack_bytes || 0) / GIB)})` : "";
+    const what = entry.kind === "link" ? `the link ${entry.path} (the files it points to stay)` : `${entry.path} (${gib(entry.size_bytes / GIB)})${pack}`;
+    const users = configs().filter((c) => c.config && usesEntry(c.config, entry, list)).map((c) => c.name);
+    const note = users.length ? `\n\nUsed by: ${users.join(", ")}. `
+      + (list === "strata" ? "Strata downloads it again at their next load." : "Their next load fails until the folder is back.") : "";
+    if (!confirm(`Delete ${what}?\n\nThis cannot be undone.${note}`)) return;
+    try {
+      const r = await api("/api/model-files/delete", { path: entry.path });
+      await refreshModels();
+      await load();
+      if (r.freed_bytes) addNote(`Deleted ${r.deleted}, ${gib(r.freed_bytes / GIB)} freed.`);
+    } catch (e) { alert(e.message); }
+  }
+
+  async function removeBuild(row, own, used) {
+    const list = own.map((e) => `${e.path} (${gib(e.size_bytes / GIB)})`).join("\n");
+    const note = used.length ? `\n\nUsed by: ${used.join(", ")}. Strata downloads it again at their next load.` : "";
+    if (!confirm(`Delete ${rowTitle(row)}?\n\n${list}\n\nThe files the builds share stay. This cannot be undone.${note}`)) return;
+    let freed = 0;
+    try {
+      for (const e of own) freed += (await api("/api/model-files/delete", { path: e.path })).freed_bytes || 0;
+    } catch (e) { alert(e.message); }
+    await refreshModels();
+    await load();
+    if (freed) addNote(`Deleted ${rowTitle(row)}, ${gib(freed / GIB)} freed.`);
+  }
+
+  function usesEntry(cfg, entry, list) {
+    if (entry.kind === "partial") return false;  // a download that has not finished is used by nothing yet
+    if (list === "own") return cfg.model_path === entry.path;
+    const row = catalogRow(cfg);
+    if (cfg.model_path || !row) return false;
+    if (nativeKind(row) && Array.isArray(row.files)) return usesNativeFile(cfg, row, entry);
+    return String(row.folder || "").toLowerCase() === entry.name.toLowerCase();
+  }
+
+  // One folder per family, listed file by file ("hy4-flash/Hy4-Flash-SQ-64.strata"); Hy4-Flash's Engram file is shared.
+  function usesNativeFile(cfg, row, entry) {
+    const [folder, file] = entry.name.split("/");
+    if (!folder || !file || folder.toLowerCase() !== String(row.folder || "").toLowerCase()) return false;
+    const wanted = (name) => cfg.vision !== "off" || !/vision/i.test(name);
+    // Qwen4-35B-A3B (qwen4_family.files_of): the PLE table is Q4 or Q8_0 (Strata picks Q8_0 itself when the RAM holds
+    // it), and the Loop file is there only with Loop on.
+    // Its GGUF builds (Unsloth's UD-*, ISTA-DASLab's GSQ-RCO-*): setup makes files beside the download, named by
+    // Strata (probe field gguf_made): the build's trunk view, the expert profile and the draft layer folder
+    // (mtp-rt/ for the Unsloth builds, mtp-rt-blk40/ for the GSQ-RCO builds, Strata 0.2.29).
+    const made = row.native === "qwen4" ? row.gguf_made : null;
+    if (made) {
+      if (file === made.trunk || file === made.profile) return true;
+      if (file === made.mtp_rt) return cfg.mtp !== "off";
+    }
+    if (row.native === "qwen4" && !made) {
+      if (/-PLE-Q8_0\.gguf$/.test(file)) return cfg.ple !== "q4";
+      if (/-PLE-Q4\.gguf$/.test(file)) return cfg.ple !== "q8";
+      if (/-Loop\.safetensors$/.test(file)) return cfg.loop === "on";
+    }
+    if (row.files.some((x) => x.name === file && wanted(x.name))) return true;
+    // A name an older Strata wrote (Inkling-2-Mini 0.2.22: picture reader, SQ-20): Strata still runs it, but only
+    // while the file of the current name is not there (inkling_family.VISION_FILES, model_file_in).
+    if (!(row.old_files || []).includes(file) || !wanted(file)) return false;
+    const onDisk = new Set((data ? data.strata : []).filter((e) => e.kind !== "partial").map((e) => e.name));
+    const sameRole = (name) => /vision/i.test(name) === /vision/i.test(file) && !/^dflash2\./.test(name);
+    return !row.files.some((x) => sameRole(x.name) && onDisk.has(`${folder}/${x.name}`));
+  }
+
+  // Drafter files Strata no longer uses (Inkling-2-Mini 0.2.23: DSpark and mtp.safetensors gave way to DFlash 2).
+  function retiredFile(entry) {
+    const [folder, file] = entry.name.split("/");
+    return Boolean(file) && (state.models ? state.models.catalog.rows : []).some((r) =>
+      String(r.folder || "").toLowerCase() === folder.toLowerCase() && (r.retired_files || []).includes(file));
+  }
+
+  function rows(entries, list, emptyText) {
+    if (!entries.length) return [el("div", { class: "empty" }, emptyText)];
+    const readOnly = list === "own" && data && !data.own_writable;
+    return entries.map((e) => {
+      const used = configs().filter((c) => c.config && usesEntry(c.config, e, list)).map((c) => c.name);
+      const blocked = blockedText(readOnly ? `${data.own_dir} is mounted read-only.` : "");
+      return el("div", { class: "row static" },
+        el("div", { class: "grow" },
+          el("div", { class: "title mono" }, e.name),
+          el("div", { class: "sub mono" }, e.path, e.kind === "link" ? ` → ${e.link_target}` : "", e.pack ? ` + ${e.pack}` : ""),
+          // A file an older Strata wrote that a build still uses: Strata's own words, then what the button does.
+          e.update ? updateInfo(e) : null),
+        used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+        !used.length && list === "strata" && retiredFile(e) ? badge("old drafter, not used since Strata 0.2.23", "warn") : null,
+        e.kind === "partial" ? badge("download not finished", "warn") : null,
+        e.hard_linked ? badge("hard-linked", "warn") : null,
+        e.kind === "link" ? badge("link", "warn") : null,
+        badge(gib((e.size_bytes + (e.pack_bytes || 0)) / GIB), "plain"),
+        e.update ? updateButton(e, blocked) : null,
+        el("button", { class: "icon danger", title: blocked || "Delete", disabled: Boolean(blocked), onclick: () => remove(e, list) }, icon("trash")));
+    });
+  }
+
+  // Families with an engine of their own keep every build in one folder (inkling-2-mini/, hy4-flash/). There the page
+  // shows one row per build (its own file: the one with the version in its name, also under an older name) and one
+  // folded row with the files the builds share (picture reader, drafter, Engram file, tokenizer, old files), each of
+  // those with its own actions as before (user, 2026-12-04). Other folders and loose files stay one row each.
+  function strataRows() {
+    const entries = data.strata;
+    const nativeRows = (state.models ? state.models.catalog.rows : []).filter((r) => nativeKind(r));
+    const out = [];
+    const done = new Set();
+    const folders = [...new Set(entries.filter((e) => e.name.includes("/")).map((e) => e.name.split("/")[0]))];
+    for (const folder of folders) {
+      const inFolder = entries.filter((e) => e.name.split("/")[0] === folder);
+      const builds = nativeRows.filter((r) => String(r.folder || "").toLowerCase() === folder.toLowerCase());
+      if (!builds.length) continue;
+      const listedBy = filesListedBy(builds);
+      for (const row of builds) {
+        const names = [...(row.files || []).map((x) => x.name), ...(row.old_files || [])]
+          .filter((n) => n.includes(row.model) && listedBy.get(n) === 1);
+        // Qwen4-35B-A3B's GGUF builds: setup makes the build's trunk view beside the download (trunk40.gguf for
+        // UD-Q4_K_XL, trunk40-<build>.gguf for the others), so it goes with the build; the expert profile and the
+        // draft layer folder are used by several builds and stay shared.
+        if (row.native === "qwen4" && row.gguf_made) names.push(row.gguf_made.trunk);
+        const own = inFolder.filter((e) => !done.has(e) && names.includes(e.name.split("/")[1]));
+        if (!own.length) continue;
+        own.forEach((e) => done.add(e));
+        out.push(buildRow(row, own));
+      }
+      const shared = inFolder.filter((e) => !done.has(e));
+      shared.forEach((e) => done.add(e));
+      if (shared.length) out.push(sharedRow(folder, builds[0], shared));
+    }
+    const rest = entries.filter((e) => !done.has(e));
+    return [...out, ...(rest.length || !out.length ? rows(rest, "strata", "Strata has not downloaded a model yet.") : [])];
+  }
+
+  // A file more than one build downloads is shared, even with a build's name in it: Qwen4's Unsloth GGUF builds all use
+  // the shard "…-UD-Q4_K_XL-00002-of-00002.gguf" (qwen4_family.gguf_files_of), so it must not become the UD-Q4_K_XL row
+  // (shown though that build is not there, and its delete would break the others).
+  function filesListedBy(builds) {
+    const listedBy = new Map();
+    for (const row of builds) {
+      for (const n of new Set([...(row.files || []).map((x) => x.name), ...(row.old_files || [])])) listedBy.set(n, (listedBy.get(n) || 0) + 1);
+    }
+    return listedBy;
+  }
+
+  function buildRow(row, own) {
+    const used = configs().filter((c) => c.config && !c.config.model_path && catalogRow(c.config) === row).map((c) => c.name);
+    const upd = own.find((e) => e.update);
+    const blocked = blockedText();
+    return el("div", { class: "row static" },
+      el("div", { class: "grow" },
+        el("div", { class: "title" }, rowTitle(row)),
+        el("div", { class: "sub mono" }, own.map((e) => e.name.split("/")[1]).join(", ")),
+        upd ? updateInfo(upd) : null),
+      own.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+      !row.offered ? badge("no longer offered by Strata", "warn") : null,
+      used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+      badge(gib(sizeOf(own) / GIB), "plain"),
+      upd ? updateButton(upd, blocked) : null,
+      el("button", { class: "icon danger", title: blocked || "Delete this build's files", disabled: Boolean(blocked),
+        onclick: () => removeBuild(row, own, used) }, icon("trash")));
+  }
+
+  function sharedRow(folder, row, shared) {
+    const used = [...new Set(configs().filter((c) => c.config && shared.some((e) => usesEntry(c.config, e, "strata"))).map((c) => c.name))];
+    const flags = [
+      shared.some((e) => e.update) ? badge("update available", "ok") : null,
+      shared.some((e) => e.kind === "partial") ? badge("download not finished", "warn") : null,
+      shared.some((e) => retiredFile(e)) ? badge("has old files", "warn") : null];
+    const d = el("details", { class: "group" },
+      el("summary", {},
+        el("span", { class: "caret" }, icon("caret")),
+        el("div", { class: "grow" },
+          el("div", { class: "title" }, `${groupOf(row).title} · shared files`),
+          el("div", { class: "sub mono" }, `${folder}/ · ${shared.length} file${shared.length === 1 ? "" : "s"} the builds share`)),
+        ...flags,
+        used.length ? badge(`used by ${used.join(", ")}`, "acc plain") : null,
+        badge(gib(sizeOf(shared) / GIB), "plain")),
+      el("div", { class: "rows" }, ...rows(shared, "strata", "")));
+    d.open = openShared.has(folder);
+    d.addEventListener("toggle", () => { if (d.open) openShared.add(folder); else openShared.delete(folder); });
+    return d;
+  }
+
+  function render() {
+    if (error || !data) { box.replaceChildren(el("section", { class: "card" }, el("div", { class: "empty" }, error || "Loading…"))); return; }
+    box.replaceChildren(
+      el("section", { class: "card" }, cardHead({ title: "Strata models", hint: data.strata_dir }),
+        el("div", { class: "rows" }, ...strataRows())),
+      el("section", { class: "card" }, cardHead({ title: "Own GGUF files", hint: data.own_dir }),
+        el("div", { class: "rows" }, ...rows(data.own, "own", data.own_exists ? "No folders in /models." : "Nothing is mounted at /models."))));
+  }
+
+  load();
+  return self;
+}

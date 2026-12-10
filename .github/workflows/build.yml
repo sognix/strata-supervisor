@@ -58,6 +58,10 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest discover -s test/python -v
 
+      # The page's pure modules (app/frontend/js: catalog, estimate); Node from the runner image, no npm.
+      - name: Page tests
+        run: node --test test/js/*.test.mjs
+
       # A release tag needs its notes: a section "## [vX.Y.Z]" in CHANGELOG.md and "### vX.Y.Z" in
       # <Changes> of the Unraid template. Without them no image is built or pushed for the tag.
       # release.py (local, not in the repo) writes both before the tag is made.
@@ -174,7 +178,7 @@ jobs:
           [ "$healthy" = "1" ] || { echo "::error::web UI never became healthy"; ok=0; }
           curl -sf http://localhost:8081/ | grep -q "Strata Supervisor" \
             || { echo "::error::page not served"; ok=0; }
-          for f in app.js style.css logo.svg; do
+          for f in js/main.js style.css logo.svg; do
             curl -sf -o /dev/null "http://localhost:8081/$f" || { echo "::error::$f not served"; ok=0; }
           done
           # CHANGELOG.md must be in the image: the changelog dialog reads it from there.
