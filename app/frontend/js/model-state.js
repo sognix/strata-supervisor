@@ -29,8 +29,9 @@ export function canLoad() {
 }
 
 // The last progress line of the running launch. Strata says "Downloading the model files" for a new
-// download and "Getting the model files" when it resumes one.
-const PROGRESS = /(Downloading the model files|Getting the model files|Checking that the model files are complete[^:]*|Downloading the draft layer[^:]*):\s*([\d.]+) of ([\d.]+) GB/;
+// download and "Getting the model files" when it resumes one; "Downloading the picture reader" while it fetches the
+// picture reader after the model files, with the figures of model and reader together (runner.py, Strata 0.2.29).
+const PROGRESS = /(Downloading the model files|Getting the model files|Downloading the picture reader|Checking that the model files are complete[^:]*|Downloading the draft layer[^:]*):\s*([\d.]+) of ([\d.]+) GB/;
 export function progressOf(lines) {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
@@ -43,18 +44,35 @@ export function progressOf(lines) {
 
 // Second sign of a download: the model's folder grows between two polls (status.model.download). A model that is
 // already on disk and only loads into memory does not count.
-let lastDownloadBytes = null, folderGrowing = false;
+let lastDownloadBytes = null, folderGrowing = false, lastGrowth = 0;
 export function trackDownload() {
   const d = state.status && state.status.model.download;
   const bytes = d ? d.bytes : null;
   folderGrowing = bytes !== null && lastDownloadBytes !== null && bytes > lastDownloadBytes;
+  if (folderGrowing) lastGrowth = Date.now();
   lastDownloadBytes = bytes;
+}
+
+// The Supervisor's own count of the build's download (status.model.download: every file of the build, read from its
+// folder, model_files.files_bytes()). Strata's progress line counts the model files only, not Inkling-2-Mini's drafter
+// dflash2.safetensors (strata_mcp.py files_progress(), Strata 0.2.29), so its bar sits at 100 % while that file still
+// loads. Shown only where it adds something: the folder grew in the last 15 s (Strata writes its piece list every
+// 5 s), a file is still missing, and Strata's own line has no figure below 99.5 %.
+const GROWTH_WINDOW_MS = 15000;
+export function ownDownload() {
+  const d = state.status && state.status.model.download;
+  if (!d || !(d.total_bytes > 0) || d.bytes >= d.total_bytes || Date.now() - lastGrowth > GROWTH_WINDOW_MS) return null;
+  const p = progressOf(state.activeLaunch);
+  if (p && p.pct !== null && p.pct < 99.5) return null;
+  const gb = (b) => (b / 1e9).toFixed(2);
+  return { text: `Strata Supervisor info: all files of this build: ${gb(d.bytes)} of ${gb(d.total_bytes)} GB`,
+    pct: (100 * d.bytes) / d.total_bytes };
 }
 
 // Whether the active launch downloads right now: Strata's own progress line says so, or the folder grows.
 function downloading() {
   const p = progressOf(state.activeLaunch);
-  return folderGrowing || Boolean(p && /^(Downloading|Getting) the model files/.test(p.text));
+  return folderGrowing || Boolean(p && /^(Downloading|Getting) the (model files|picture reader)/.test(p.text));
 }
 
 async function load(name) {
@@ -82,7 +100,10 @@ export function loadButton(name, withText) {
     onclick: (e) => { e.stopPropagation(); load(name); } }, icon("play"), withText ? "Load" : null);
 }
 
-/** Strata's progress line of a running launch, with a bar when it gives figures (the config's header). */
-export function progressBlock(prog) {
-  return el("div", { class: "col-6" }, el("div", { class: "small muted" }, prog.text), prog.pct !== null ? meter(prog.pct) : null);
+/** Strata's progress line of a running launch, with a bar when it gives figures, and below it the Supervisor's own
+ * count of the build's files when that adds something (ownDownload()). Either may be null. */
+export function progressBlock(prog, own) {
+  return el("div", { class: "col-6" },
+    prog ? el("div", { class: "small muted" }, prog.text) : null, prog && prog.pct !== null ? meter(prog.pct, "progress:strata") : null,
+    own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null);
 }

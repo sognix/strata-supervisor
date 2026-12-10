@@ -91,8 +91,34 @@ export function facts(rows) {
   return el("dl", { class: "facts" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v instanceof Node ? v : String(v))]));
 }
 
-export function meter(pct) {
-  return el("div", { class: "meter" }, el("div", { style: `width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%` }));
+// Named bars across redraws. A page that redraws every poll makes new bars, and a new element starts at its final
+// width, so the CSS transition never ran and the bars jumped (user, 2026-12-10). A bar with a key starts where the
+// last one with that key stands on the screen right now (measured, also in the middle of its move) and glides to the
+// new value over one poll interval (.meter.smooth).
+const lastBar = new Map();   // key -> { fill, target }
+const clampPct = (pct) => Math.max(0, Math.min(100, Number(pct) || 0));
+
+function shownPct(fill) {
+  if (!fill.isConnected || !fill.parentElement) return null;
+  const whole = fill.parentElement.getBoundingClientRect().width;
+  return whole > 0 ? clampPct((100 * fill.getBoundingClientRect().width) / whole) : null;
+}
+
+/** Forget a named bar: its next one starts at its own value (a new request's progress from 0). */
+export const forgetMeter = (key) => { lastBar.delete(key); };
+
+/** A bar, 0-100. `key` names the bar across redraws (e.g. "load:CPU"), so it moves instead of jumping. */
+export function meter(pct, key) {
+  const target = clampPct(pct);
+  const before = key !== undefined ? lastBar.get(key) : undefined;
+  const from = before ? (shownPct(before.fill) ?? before.target) : target;
+  const fill = el("div", { style: `width:${from.toFixed(1)}%` });
+  if (key !== undefined) {
+    lastBar.set(key, { fill, target });
+    // two frames: the bar must be in the page with its start width before the change, or nothing animates
+    if (Math.abs(from - target) > 0.05) requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${target.toFixed(1)}%`; }));
+  }
+  return el("div", { class: key !== undefined ? "meter smooth" : "meter" }, fill);
 }
 
 /** A tile with a title, badges on the right, a line of text and an optional bar (dashboard, Hardware page). */

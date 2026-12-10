@@ -255,6 +255,15 @@ class WebTest(unittest.TestCase):
         status, body = self.call("GET", "/api/logs/m1")
         self.assertEqual((status, body["active"], body["launch"][-1]), (200, False, "[unload finished: stopped]"))
 
+    def test_busy_port_not_reported_while_strata_serves(self) -> None:
+        # After a load Launcher.tick() keeps trying to take the port back; with the model ready Strata's server holds
+        # it, so the failed bind is expected and not an error (2026-12-10). In any other state it is reported.
+        self.placeholder.error = f"Port {self.report.port} is busy (Address already in use)."
+        self.assertIsNone(self.app._placeholder_error({"active": "m1", "state": "ready"}))
+        for model in ({"active": None, "state": "stopped"}, {"active": "m1", "state": "stopped"},
+                      {"active": "m1", "state": "stale"}):
+            self.assertEqual(self.app._placeholder_error(model), self.placeholder.error, model)
+
     def test_key_is_hidden_in_logs(self) -> None:
         self.app.launcher._outputs["m1"] = __import__("collections").deque(
             ["  API key        kkkkkkkkkk••••••••   (show it: ...)", "full key " + "k" * 24 + " here"])

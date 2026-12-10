@@ -12,7 +12,7 @@ load or unload them by hand in the browser.
 *Unofficial private project, not affiliated with, endorsed by, or supported by Niko1221 or the Strata
 project.*
 
-![Dashboard: the loaded model with live figures, memory, and every config with a load button](docs/images/dashboard.png)
+![Dashboard: the loaded model with live figures, load and memory, and every config with a load button](docs/images/dashboard.png)
 
 ## Features
 

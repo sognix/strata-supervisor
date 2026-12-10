@@ -15,7 +15,9 @@ options and building are in the [README](../README.md).
   seconds to a minute.
 - The web UI opens on the **Dashboard**. At the top, **Loaded model** shows live what the loaded model does:
   phase (reading the prompt, thinking, answering), speed in tokens per second, queue, and how much of the context
-  the current or last request uses. Below, every config with its model and whether the model is downloaded yet.
+  the current or last request uses. Under it, **Load** shows how busy each graphics card and the CPU are (the CPU
+  figure counts this container only: Strata, its engine and the Supervisor), and **Memory** the VRAM, RAM and swap
+  in use, card for card in the same columns. Below, every config with its model and whether the model is downloaded yet.
   A click on a config opens it.
 
 ## 2. Install on Unraid
@@ -100,7 +102,9 @@ The normal way: Strata downloads the files itself.
    still to download (model, draft layer, picture reader) and warnings such as "tight fit" or "more than the
    model was trained on". Make sure the disk has that much room.
 6. Press **Load**. The state reads **loading (downloading)** while files come in, then **loading** while Strata
-   checks, prepares and loads. The first time takes long; later loads are quick.
+   checks, prepares and loads. The first time takes long; later loads are quick. Strata's progress bar counts the
+   model files. When it is full but more files still come (Inkling-2-Mini's drafter, for example), a second line
+   below it, "all files of this build", counts everything.
 7. When the state is **ready**, the model answers on the API port.
 
 **Interrupting a download is fine.** Press **Cancel** while it loads. The next load continues where it stopped.

@@ -1,10 +1,10 @@
 // The start page: the loaded model's live figures, memory in one line, and every config with its model.
 import { state } from "../state.js";
 import { api } from "../api.js";
-import { el, icon, go, badge, banner, card, cardHead, meter, tile } from "../dom.js";
+import { el, icon, go, badge, banner, card, cardHead, meter, forgetMeter, tile } from "../dom.js";
 import { GIB } from "../units.js";
 import { catalogRow, nativeKind, rowTitle } from "../catalog.js";
-import { modelState, stateBadge, picturesBadge, progressOf, loadButton } from "../model-state.js";
+import { modelState, stateBadge, picturesBadge, progressOf, ownDownload, loadButton } from "../model-state.js";
 import { setCrumb, showView } from "../shell.js";
 
 // The live card, and below it every config with its model: Strata's build (on disk when its files are in Strata's
@@ -12,9 +12,10 @@ import { setCrumb, showView } from "../shell.js";
 export function dashboardPage() {
   setCrumb({ text: "Dashboard" });
   const liveBox = el("div");
+  const loadBox = el("div");
   const memBox = el("div");
   const tableBox = el("div", { class: "stack" });
-  showView(el("div", { class: "stack" }, liveBox, memBox, tableBox));
+  showView(el("div", { class: "stack" }, liveBox, loadBox, memBox, tableBox));
   let files = null;
   let error = null;
   let live = null;       // GET /api/live: { name, metrics, error }
@@ -108,11 +109,12 @@ export function dashboardPage() {
     if (st === "loading") {
       // the same progress line and bar as the config page's header (progressOf: Strata's download line), and right of
       // it the loading config's Logs tab, to watch Strata's output (user, 2026-12-05)
-      const prog = progressOf(state.activeLaunch);
+      const prog = progressOf(state.activeLaunch), own = ownDownload();
       show(el("div", { class: "line" },
         el("div", { class: "grow col-6" },
           el("div", { class: "small muted" }, prog ? prog.text : "Live figures show up when the model is ready."),
-          prog && prog.pct !== null ? meter(prog.pct) : null),
+          prog && prog.pct !== null ? meter(prog.pct, "progress:strata") : null,
+          own ? el("div", { class: "small muted" }, own.text) : null, own ? meter(own.pct, "progress:own") : null),
         logsButton(name)));
       return;
     }
@@ -133,18 +135,32 @@ export function dashboardPage() {
     const l = m.live, e = m.engine, last = m.last;
     const num = (x) => (typeof x === "number" ? x.toLocaleString("en") : "–");
     const rate = (x) => (typeof x === "number" ? `${x.toFixed(1)} tok/s` : "–");
-    const share = (a, b) => (typeof a === "number" && b ? meter((100 * a) / b) : null);
+    const share = (a, b, tone) => {
+      if (typeof a !== "number" || !b) return null;
+      const bar = meter((100 * a) / b, `phase:${l.state}`);   // per state: a new request starts from 0, not from the last one's end
+      if (tone) bar.classList.add(tone);
+      return bar;
+    };
 
+    // Colours as in Strata's desktop app (Monitor.tsx, monitor.css; user, 2026-12-10): reading blue, thinking and
+    // answering green (the app calls both "Generating"), idle green too, queued yellow, anything else red.
     let phase;
     if (l.state === "reading") {
-      phase = tile("Phase", [badge("reading the prompt", "loading")],
-        l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt.", share(l.prompt_read, l.prompt_total));
+      phase = tile("Phase", [badge("reading the prompt", "phase-read")],
+        l.prompt_total ? `${num(l.prompt_read)} of ${num(l.prompt_total)} tokens read` : "Reading the prompt.",
+        share(l.prompt_read, l.prompt_total, "phase-read"));
     } else if (l.state === "generating") {
-      phase = tile("Phase", [badge(l.phase || "generating", "loading")],
+      phase = tile("Phase", [badge(l.phase || "generating", "phase-write")],
         `${num(l.generated)}${l.max_tokens ? ` of at most ${num(l.max_tokens)}` : ""} tokens written` +
-        (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : ""), share(l.generated, l.max_tokens));
+        (typeof l.elapsed_s === "number" ? `, ${l.elapsed_s.toFixed(1)} s` : ""), share(l.generated, l.max_tokens, "phase-write"));
+    } else if (l.state === "idle" && l.queued > 0) {
+      ["phase:reading", "phase:generating"].forEach(forgetMeter);
+      phase = tile("Phase", [badge(`queued (${num(l.queued)})`, "phase-wait")], "Requests wait for a free slot.", null);
+    } else if (l.state === "idle") {
+      ["phase:reading", "phase:generating"].forEach(forgetMeter);
+      phase = tile("Phase", [badge("idle", "phase-write")], "Waiting for a request.", null);
     } else {
-      phase = tile("Phase", [badge(l.state || "unknown", l.state === "idle" ? "" : "warn")], "Waiting for a request.", null);
+      phase = tile("Phase", [badge(l.state || "unknown", "phase-error")], "Waiting for a request.", null);
     }
     const busy = l.state === "generating" || l.state === "reading";
     const lastText = () => `Last request: ${num(last.output_tokens)} token${last.output_tokens === 1 ? "" : "s"} in `
@@ -160,7 +176,7 @@ export function dashboardPage() {
     const context = tile("Context", [badge(ctx !== null ? `${ctx.toFixed(ctx < 10 ? 1 : 0)} %` : "–", "plain")],
       `${num(m.context_used)} of ${num(e.max_context)} tokens ${busy ? "in this request" : last ? "in the last request" : "used"}` +
         (typeof l.reused === "number" && l.reused && busy ? `, ${num(l.reused)} from the cache` : "") + ".",
-      ctx !== null ? meter(ctx) : null);
+      ctx !== null ? meter(ctx, "context") : null);
     const t = m.totals;
     const totals = typeof t.requests === "number" ? el("p", { class: "muted small flush" },
       `Since the load: ${num(t.requests)} request${t.requests === 1 ? "" : "s"}, ${num(t.prompt_tokens)} tokens in, ${num(t.output_tokens)} out.`) : null;
@@ -179,7 +195,7 @@ export function dashboardPage() {
     const head = (label, ...rest) => el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, label), ...rest);
     const item = (label, used, total, unit) => el("div", { class: "mem-item", title: `${label}: ${used} of ${total} ${unit} used` },
       head(label, el("span", { class: "mono" }, `${used} / ${total} ${unit}`)),
-      meter(Number(total) ? (100 * Number(used)) / Number(total) : 0));
+      meter(Number(total) ? (100 * Number(used)) / Number(total) : 0, `memory:${label}`));
     const plain = (label, text) => el("div", { class: "mem-item" }, head(label, text));
     const mem = status.memory || {};
     const items = [
@@ -194,6 +210,29 @@ export function dashboardPage() {
         el("div", { class: "mem-grid" }, ...items))));
   }
 
+  // How busy the chips are, above the memory line and in its grid (user, 2026-12-10): card N's load stands over its
+  // VRAM, the container's CPU over RAM. Cards from status.gpus (load_pct: nvidia-smi utilization.gpu, AMD
+  // gpu_busy_percent), CPU from status.cpu_load (this container's CPU time, host/cpu.py).
+  function renderLoad() {
+    const status = state.status;
+    if (!status) { loadBox.replaceChildren(); return; }
+    const head = (label, text) => el("div", { class: "mem-h" }, el("span", { class: "mem-label" }, label),
+      el("span", { class: "mono" }, text));
+    const item = (label, pct, title) => el("div", { class: "mem-item", title },
+      head(label, pct === null || pct === undefined ? "…" : `${Math.round(pct)} %`), meter(pct || 0, `load:${label}`));
+    const plain = (label, text) => el("div", { class: "mem-item" }, head(label, text));
+    const cpu = status.cpu_load || {};
+    const items = [
+      ...status.gpus.map((g) => g.load_pct === null || g.load_pct === undefined
+        ? plain(`${g.index} · ${g.name}`, "load unknown")
+        : item(`${g.index} · ${g.name}`, g.load_pct, `${g.index} · ${g.name}: ${g.load_pct} % busy`)),
+      item("CPU", cpu.pct, `CPU time of this container (Strata, its engine and the Supervisor)${cpu.cpus ? ` out of ${cpu.cpus} CPUs` : ""}`),
+    ];
+    loadBox.replaceChildren(el("section", { class: "card" },
+      el("div", { class: "card-body mem-line" }, el("a", { class: "mem-title", href: "#/hardware", title: "Open the Hardware page" }, "Load"),
+        el("div", { class: "mem-grid" }, ...items))));
+  }
+
   // A load can download a model and an unload ends one: read the files again when the loaded model or its state changes.
   const modelKey = () => (state.status ? `${state.status.model.active}|${state.status.model.state}|${state.status.model.launch_running}` : "");
   let seen = modelKey();
@@ -201,9 +240,11 @@ export function dashboardPage() {
     const now = modelKey();
     if (now !== seen) { seen = now; load(); } else renderConfigs();
     renderLive();
+    renderLoad();
     renderMemory();
   }
 
+  renderLoad();
   renderMemory();
   load();
   poll();
