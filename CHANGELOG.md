@@ -3,6 +3,25 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.7] - 2026-12-23
+
+Built on Strata `0.2.40`.
+
+- [BUG] Fixed an issue where large model downloads could show progress that stood still or counted unfinished files as almost complete.
+- [BUG] Fixed an issue where unfinished model files showed almost their full size instead of the space actually used.
+- [BUG] Fixed an issue where deleting a config left its logs and Strata files behind.
+- [BUG] Fixed an issue where Muse-Glimmer picture reader on AMD cards always ran on the CPU, even when the card was chosen.
+- [BUG] Fixed an issue where some Markdown links or images did not render correctly.
+- [NEW] DeepSeek-V4.1-Flash-1214 models can now be added, configured, and run.
+- [NEW] DeepSeek-V4.1-Flash-1214 settings show drafter and picture reader choices.
+- [NEW] DeepSeek-V4.1-Flash-1214 drafter can be turned off, shows when it is running, and its 8.5 GB file is downloaded with the model either way.
+- [NEW] DeepSeek-V4.1-Flash-1214 picture reader can be turned on or off; when on, its 0.5 GB file is downloaded and placed on a card of 24 GB or more, otherwise on the CPU.
+- [NEW] DeepSeek-V4.1-Flash-1214 model pages show memory estimates, say when the card is too small, and note that it reads a 111 GB Engram table from the SSD all the time.
+- [NEW] DeepSeek-V4.1-Flash-1214 runs one request at a time and splits over all cards that are on.
+- [NEW] DeepSeek-V4.1-Flash-1214 version names show GSQ-RCO builds.
+- [NEW] Configs can be renamed when the model is not loaded; their logs and dashboard group position stay.
+- [NEW] Engine logs rotate when they exceed 1 MB before a model starts.
+
 ## [v1.1.6] - 2026-12-22
 
 Built on Strata `0.2.38`.
