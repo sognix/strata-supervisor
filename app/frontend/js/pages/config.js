@@ -172,18 +172,21 @@ function nativeMemory(est, m, measured, engine) {
     : engine.id === "glimmer"
     ? "What Strata plans for this build on one card (weights, drafter, picture reader); the context cache comes on top. "
       + "What does not fit on the card is computed by the CPU from RAM: slower. "
+    : engine.id === "dsv41"
+    ? `What Strata plans for this build on this computer (weights, experts, picture reader), at a context of ${est.contextText}. `
     : est.wholeModel
     ? `What Strata plans for the whole build on this computer (weights, experts, context cache, picture reader), at a context of ${est.contextText}. `
     : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `
       + "and with pictures on. The engine, its buffers and the context cache come on top. ")
     + (est.ssd > 0 ? "What does not fit in VRAM and RAM is read from the SSD while the model answers: that is much slower. " : "")
-    + (engine.id === "hy4" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. " : "")
+    + (engine.id === "hy4" ? "Hy4-Flash also reads its Engram file from the SSD all the time, so it needs a fast SSD. "
+      : engine.id === "dsv41" ? "It also reads its Engram table (111 GB) from the SSD all the time, so it needs a fast SSD. " : "")
     + (engine.sidecar
       ? "After a load, the right column shows where the engine put the experts, from its log."
       : engine.id === "nemochonk"
       ? "After a load, the right column shows the RAM Strata let the experts take at that start (it works this out from "
         + "the free RAM at every start). The engine fills the card with experts itself."
-      : engine.id === "glimmer"
+      : engine.id === "glimmer" || engine.id === "dsv41"
       ? "The engine places the model itself at every start; the Logs page shows its lines."
       : "After a load, the right column shows the limits Strata gave the engine for this config (its context, cards and parallel requests). "
         + "On several cards Strata sets none and the engine places the experts itself.");

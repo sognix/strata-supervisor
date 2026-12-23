@@ -85,7 +85,11 @@ class LauncherTest(LauncherTestBase):
 
     def test_second_load_refused_while_loaded(self) -> None:
         ctl = self.make()
-        ctl.start("m1", [])
+        ran = []
+        ctl.start("m1", [], before=lambda: ran.append("m1"))
+        with self.assertRaisesRegex(launcher.LaunchError, "still loading"):
+            ctl.start("m1", [], before=lambda: ran.append("refused"))   # its log is in use: must not be rotated
+        self.assertEqual(ran, ["m1"])
         with self.assertRaisesRegex(launcher.LaunchError, "still loading"):
             ctl.start("m2", [])
         self.wait_launch_done(ctl)

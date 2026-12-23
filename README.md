@@ -30,8 +30,8 @@ project.*
   an answer runs wait in a queue. Configs that read pictures take pictures too (button, paste or drag and
   drop; a click shows one bigger); they are marked `pictures` wherever configs are listed. Nothing is saved.
 - **Strata's catalog in the form**: models grouped like in Strata's desktop app (Qwen3.8-Flash-Next,
-  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B
-  and Muse-Glimmer 1.5 30B), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
+  Qwen3.6-35B-A3B, Tencent Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B,
+  Muse-Glimmer 1.5 30B and DeepSeek-V4.1-Flash-1214), with download size, `ON DISK` and a fit marker for your cards and RAM. Or
   pick a folder of your own GGUF files.
 - **Multi-GPU through roles** (main, helper, off), passed as `--gpu-roles`. Card numbers come from
   `nvidia-smi`, never from the code.
@@ -215,6 +215,10 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   memory (Strata 0.2.36); otherwise it runs on one card plus RAM. Two cards are not tested yet.
 - Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
   it answers one request at a time. Two cards are not tested yet.
+- DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and
+  Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata 0.2.40
+  does not pass them on for this model. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
+  with 45 GB of RAM and the files on a USB SSD).
 - Hy4-Flash's GGUF builds (NVIDIA only) cannot be downloaded by Strata's launch. Download them by hand and use
   them as your own GGUF folder.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.

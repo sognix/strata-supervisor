@@ -500,6 +500,28 @@ class GlimmerTest(unittest.TestCase):
         self.assertFalse(api.is_picture_file("Muse-Glimmer-1.5-30B-Q8_0.gguf"))
 
 
+class DeepSeekTest(unittest.TestCase):
+    """DeepSeek-V4.1-Flash-1214 (Strata 0.2.40): `strata launch` knows the family only in part, so the engine option it
+    adds is taken out again and the cards are said (IMPLEMENTATION.md, section 6)."""
+
+    def test_flags(self) -> None:
+        flags = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", context="32k", kv="int8", vision="on", mtp="off",
+                                gpu_roles="0=helper,1=main,2=off", ram_mode="budget", ram_budget_gib=20, vram_reserve_mib=512))
+        self.assertEqual(flags, ["--model", "GSQ-RCO-IQ1_S", "--family", "deepseek41", "--context", "32k", "--vision", "on",
+                                 "--drafting", "off", "--gpu-roles", "0=helper,1=main,2=off",
+                                 "--set", "prompt-cache-spread=off", "--set", "gpus=0,1"])
+        plain = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41"))
+        self.assertEqual([plain[i + 1] for i, f in enumerate(plain) if f == "--set"], ["prompt-cache-spread=off"])
+        self.assertNotIn("--drafting", plain)
+        self.assertNotIn("prompt-cache-spread=off", mc.to_flags(cfg(model="Q8_0", family="glimmer")))
+
+    def test_values(self) -> None:
+        for bad in ({"effort": "high"}, {"parallel": 2}, {"vision": "gpu"}, {"kv": "q8_0"}, {"extra_set": ["gpus=0"]},
+                    {"extra_set": ["prompt-cache-spread="]}):
+            with self.assertRaises(mc.ConfigError, msg=str(bad)):
+                cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", **bad)
+
+
 # A stand-in for Strata's Terminal: just the parts the catalog probe reads, shaped like Strata 0.2.19
 # (strata_cli/launch/catalog.py, tools/strata_mcp.py model_table and own_families, strata_control/hy4_family.py).
 FAKE_CATALOG = """
@@ -508,7 +530,11 @@ class _Strata:
         return {"qwen36": {"own_path": True}, "hy4-flash": {"own_path": True, "hy4": True},
                 "inkling-2-mini": {"own_path": True, "inkling": True}, "ling-3.2-air": {"own_path": True, "ling32": True},
                 "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True},
-                "glimmer": {"own_path": True, "glimmer": True}}
+                "glimmer": {"own_path": True, "glimmer": True}, "deepseek41": {"own_path": True, "dsv41": True}}
+    def engine_gpus(self, hw):
+        return ["card"]
+    def dsv41_fit_row(self, build, ram, usable):
+        return {"mode": "ssd_spill", "asked": [build, ram, usable]}
     def model_table(self, hw):
         return [
             {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [{"model": "Q2_0", "download_gb": 70.0}]},
@@ -533,6 +559,8 @@ class _Strata:
             {"family": "glimmer", "title": "Meta Muse-Glimmer 1.5 30B", "sizes": [
                 {"model": "Q8_0", "glimmer": {"cards": 2, "backend": "cuda", "mode": "resident", "dflash": True}},
                 {"model": "GSQ-RCO-IQ3_S", "glimmer": {"cards": 1, "mode": "resident", "dflash": True}}]},
+            {"family": "deepseek41", "title": "DeepSeek-V4.1-Flash-1214", "sizes": [
+                {"model": "GSQ-RCO-IQ1_S"}]},                  # Strata 0.2.40 leaves its fit row out here
             {"family": "inkling-2-mini", "title": "Inkling-2-Mini", "sizes": [{"model": "SQ-10"},
                 {"model": "SQ-20", "installed": True, "update_available": True}, {"model": "UD-IQ1_S", "installed": True, "offered": False}]},
         ]
@@ -553,7 +581,7 @@ class Catalog:
         return ({}, {"qwen": {"tag": ""}, "qwen36": {"tag": "qwen36-"}, "hy4-flash": {"tag": "hy4-flash-"},
                      "inkling-2-mini": {"tag": "inkling-2-mini-"}, "ling-3.2-air": {"tag": "ling-3.2-air-"},
                      "qwen4-35b-a3b": {"tag": "qwen4-35b-a3b-"}, "nemochonk": {"tag": "nemochonk-"},
-                     "glimmer": {"tag": "glimmer-"}}, {}, None)
+                     "glimmer": {"tag": "glimmer-"}, "deepseek41": {"tag": "deepseek-v4.1-flash-"}}, {}, None)
     def contexts(self):
         return [32768, 65536]
     def installed_config(self, tag):
@@ -698,6 +726,15 @@ def files_of(build, vision=True, dflash=True):
 def size_of(name):
     return SIZES.get(name)
 """
+# strata_control/dsv41_family.py of Strata 0.2.40 (shortened; the options of files_of() are keyword only)
+FAKE_DSV41 = """
+def shards_of(build):
+    return tuple("DeepSeek-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2))
+def files_of(build, *, vision=True, dspark=True, engram="iq4_nl"):
+    return [*shards_of(build), "Engram.gguf", "dspark.gguf"] + (["mmproj.gguf"] if vision else [])
+def size_of(name):
+    return {"Engram.gguf": 110, "dspark.gguf": 8, "mmproj.gguf": 1}.get(name, 50)
+"""
 FAKE_GLIMMER_FIT = """
 def fit_row(build, vram_gb, ram_gb, *, gpus=1, backend="cuda", **_):
     return {"cards": gpus, "backend": backend, "mode": "hybrid_cpu_ffn", "dflash": True, "asked": [build, vram_gb, ram_gb]}
@@ -715,6 +752,7 @@ class ProbeTest(unittest.TestCase):
                               ("strata_control/qwen4_family.py", FAKE_QWEN4), ("strata_control/nemochonk_family.py", FAKE_NEMOCHONK),
                               ("strata_control/nemochonk_fit.py", FAKE_NEMOCHONK_FIT),
                               ("strata_control/glimmer_family.py", FAKE_GLIMMER), ("strata_control/glimmer_fit.py", FAKE_GLIMMER_FIT),
+                              ("strata_control/dsv41_family.py", FAKE_DSV41),
                               ("bin/strata", "")):
                 (terminal / rel).parent.mkdir(parents=True, exist_ok=True)
                 (terminal / rel).write_text(textwrap.dedent(text))
@@ -854,6 +892,12 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(gl["Q8_0"]["build_files"], ["Muse-Glimmer-1.5-30B-Q8_0.gguf"])
         self.assertEqual((gl["Q8_0"]["native_fit"]["cards"], gl["Q8_0"]["native_fit"]["asked"]), (1, ["Q8_0", 24.0, 64.0]))
         self.assertNotIn("asked", gl["GSQ-RCO-IQ3_S"]["native_fit"])   # already one card: Strata's own row
+        # Strata 0.2.40: DeepSeek-V4.1-Flash-1214, the shards of the build and the files all builds share
+        ds = rows["deepseek41"]
+        self.assertEqual((ds["native"], ds["folder"], ds["own_path"]), ("dsv41", "deepseek41", False))
+        self.assertEqual(sum(f["bytes"] for f in ds["files"]), 219)
+        self.assertEqual(ds["build_files"], ["DeepSeek-GSQ-RCO-IQ1_S-00001-of-00002.gguf", "DeepSeek-GSQ-RCO-IQ1_S-00002-of-00002.gguf"])
+        self.assertEqual(ds["native_fit"], {"mode": "ssd_spill", "asked": ["GSQ-RCO-IQ1_S", None, ["card"]]})
 
 
 if __name__ == "__main__":

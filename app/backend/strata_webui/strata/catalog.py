@@ -47,9 +47,9 @@ except Exception:
 # Families with an engine program and .strata files of their own (Strata 0.2.18 and later): Tencent Hy4-Flash
 # ("hy4"), Inkling-2-Mini ("inkling"), inclusionAI Ling-3.2-Air ("ling32", 0.2.25), Qwen4-35B-A3B ("qwen4",
 # 0.2.26), Mistral 5 NemoChonk-Nano-95B-A7B ("nemochonk", 0.2.35) and Meta Muse-Glimmer 1.5 30B ("glimmer", 0.2.38,
-# its files are .gguf). own_families() marks them with that key.
+# its files are .gguf) and DeepSeek-V4.1-Flash-1214 ("dsv41", 0.2.39, .gguf too). own_families() marks them with that key.
 # Every build of such a family lives in one folder, models/<family> (Catalog.model_folder, strata_mcp.expected_files).
-NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk", "glimmer")
+NATIVE_KINDS = ("hy4", "inkling", "ling32", "qwen4", "nemochonk", "glimmer", "dsv41")
 def loadable(size, fam):
     if size.get("offered", True) is not False:
         return True
@@ -177,6 +177,10 @@ def native_files(kind, model):
             names = mod.files_of(model, True, False)  # the drafter file follows the drafter choice: option_files
         elif kind in ("ling32", "qwen4"):
             names = mod.files_of(model, True, True)
+        elif kind == "dsv41":
+            # five shards, the Engram table, the DSpark-3 drafter and the picture reader; `strata launch` tells setup
+            # nothing about the drafter (runner.py setup_args), so its file always comes with the model
+            names = mod.files_of(model, vision=True)
         else:
             names = mod.files_of(model, True)
         return [{"name": n, "bytes": mod.size_of(n)} for n in names]
@@ -220,6 +224,12 @@ def build_files(kind, model):
     if kind == "glimmer":
         try:
             return [family_module(kind).build_file(model)]
+        except Exception:
+            return []
+    # DeepSeek-V4.1-Flash-1214 (0.2.39): the five shards.
+    if kind == "dsv41":
+        try:
+            return list(family_module(kind).shards_of(model))
         except Exception:
             return []
     if kind != "qwen4":
@@ -307,6 +317,15 @@ def one_card_fit(kind, model, nfit):
         return glimmer_fit.fit_row(model, vram, float(comp.ram_gb), gpus=1, backend=nfit.get("backend") or "cuda")
     except Exception:
         return nfit
+def own_fit(kind, model, nfit):
+    # DeepSeek-V4.1-Flash-1214 (Strata 0.2.40): model_table() works out the fit row but leaves it out of its answer
+    # (strata_mcp.py), so Strata's planner is asked directly, with the same figures model_table() uses.
+    if kind != "dsv41" or isinstance(nfit, dict):
+        return one_card_fit(kind, model, nfit)
+    try:
+        return cat.strata.dsv41_fit_row(model, (hw or {}).get("ram_gb"), cat.strata.engine_gpus(hw))
+    except Exception:
+        return None
 _here = []
 def nemochonk_drafting(kind, model):
     # NemoChonk-Nano-95B-A7B's DMTP5 drafter on this computer (Strata 0.2.36): (default, possible). default: does a
@@ -350,7 +369,7 @@ for fam in cat.strata.model_table(hw):
     for size in fam.get("sizes") or []:
         fit = size.get("context_fit")  # own-path families: the card's need before the context, and bytes per context token
         # native families: Strata's placement for this computer (hy4_fit / inkling_fit)
-        nfit = one_card_fit(kind, size.get("model"), size.get(kind)) if kind else None
+        nfit = own_fit(kind, size.get("model"), size.get(kind)) if kind else None
         contexts = context_list(fam.get("family"), size.get("model"))
         old_used, old_unused = native_old_files(kind, size.get("model"))
         planned = planned_files(kind, size.get("model"), nfit)

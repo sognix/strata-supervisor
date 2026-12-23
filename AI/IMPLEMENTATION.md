@@ -365,14 +365,57 @@ Meta Muse-Glimmer 1.5 30B, a dense model (52 layers, no experts) in `.gguf` file
 - **Drafter tile.** Setup writes `"drafting": "off"` into every Muse-Glimmer run config, also with the drafter on
   (`--draft`), and `/metrics` passes it on. `draftingWord()` (`js/drafter.js`) ignores the word for this family unless
   the config turns the drafter off.
-- **Picture reader on AMD.** The HIP engine loads it into RAM whatever `--vision-mode` says (`glimmer_hip_engine.cu`);
-  the CUDA engine honours it (read). The form says so on AMD.
+- **Picture reader on AMD.** Since engine 0.1.91 (Strata 0.2.39) the HIP engine honours `--vision-mode` too
+  (`glimmer_hip_engine.cu`, `vision_policy`, `set_use_gpu()`); in 0.2.38 it always loaded the reader into RAM.
 - **Local run** (2026-12-22, Strata 0.2.38, RX 7900 XTX, `GSQ-RCO-IQ3_S`, 32K, pictures on, Strata's choice for the
   rest): download, cancel, resume, load, chat and unload through the web UI. 17.1 GB download with drafter; engine line
   with `--gpus 1`; `[glimmer] ready: … kv_global=fp16 … draft=1 … cpu_ffn=0/0`; 19.7 GiB VRAM used in all (about 2.4 GiB
   of it the desktop), 3.0 GiB container RAM. Text right (83 tok/s), picture right ("It is a red circle.", 84 tok/s);
   16 % of the drafted tokens kept. The engine ignores Strata's `--prompt-cache-spread` with a line in the log.
+- **Picture on the AMD card** (2026-12-23, Strata 0.2.40, same card and config): `vision mmproj loaded on GPU`, picture
+  right ("It is a red circle."), encoded in 5.8 s, answer 85 tok/s, 23.1 of 24.0 GiB VRAM in use with the desktop.
 - Two cards are not run yet.
+
+### DeepSeek-V4.1-Flash-1214 (Strata 0.2.39, 0.2.40)
+
+A mixture-of-experts model (40 layers, 384 experts each) in split `.gguf` files on an engine program of its own,
+`strata-dsv41` (component shape `dsv41`, engine 0.1.91). Family id `deepseek41`. 0.2.39 named files that are not on Hugging Face; 0.2.40
+has the published ones, so older images cannot install it. Read in the tag v0.2.40: `dsv41_family.py`,
+`dsv41_fit.py`, `serve/dsv41_kind.py`, `runner.py`, `setup.py` (`install_dsv41`), `strata_mcp.py`, `ds4_main.cpp`.
+
+- **Listed.** `own_families()` marks it `own_path` plus `dsv41`; the fit row under that key is in GiB. `mode` `ssd_spill`:
+  part of the experts is read from the SSD. `feasible` false: a card under 11.5 GiB. With several cards the row counts
+  each as big as the biggest (`dsv41_fit_row`). `model_table()` leaves the row out of its answer in 0.2.40, so the
+  probe asks `dsv41_fit_row()` itself (`own_fit()`).
+- **Files** (`models/deepseek41`): five shards per build (`build_files`), shared the Engram table (110.6 GB), the drafter
+  `dspark-…-MXFP4.gguf` (8.5 GB) and the picture reader `mmproj-…-Q8_0.gguf` (0.5 GB). `files_of()` takes its options by
+  keyword only.
+- **What `strata launch` does not pass on.** `runner.py` does not name this family among the native ones:
+  `setup_args()` leaves out `--effort`, `--mtp` and `--parallel`, and `derive_config()` sets none of them. So the form
+  offers no effort and one request, and the drafter's file is always in the download size. `--drafting off` works at the
+  start (`dsv41_kind.engine_args()` turns it into `--dspark off`). `--vision gpu|cpu` would run setup at every load
+  (`desc_matches()` compares it with `yes`), so pictures are on or off.
+- **Strata bugs worked around (0.2.40).** `derive_config()` adds `--prompt-cache-spread` to every family it does not know
+  as native; `dsv41_kind.engine_args()` leaves it in, and the engine exits with code 2 at an unknown option.
+  `to_flags()` passes `--set prompt-cache-spread=off`, which takes it out again (`as_argv_changes()`, `arg_layers.layer()`).
+  `--gpus` stays as setup wrote it, like Muse-Glimmer's: `--set gpus=0,1,…` with one number per card in the roles, counted
+  over the visible cards. Both names are refused in the free `--set` list for this family.
+- **Download progress.** `strata launch` writes its line only every 10 % when its output is no terminal (`cmd.py`
+  `_printer()`), 22 GB here, so the bar stood at "0.0 of 223.5 GB". From 50 GB on `ownDownload()` (`js/model-state.js`)
+  shows the Supervisor's own count for the whole download, for every family counted file by file (`exact` in
+  `_download_size()`), also while Strata says "The model files are on this computer; checking them" but the Engram table
+  still loads (`writing`: a `.part` file written in the last minute, `model_files.being_written()`). The Models page counts an unfinished file by what the disk holds (`_disk_bytes()`): its length has
+  holes. Both seen in the first download (2026-12-23), as were cancel and resume.
+- **Drafter tile.** `/metrics` says `off` (`drafting.engine_info()` looks for `--draft`, the engine gets `--dspark-gguf`),
+  so `draftingWord()` treats it like Muse-Glimmer's.
+- **Local run** (2026-12-23, RX 7900 XTX, `GSQ-RCO-IQ1_S`, 32K, pictures on, container 45 GiB, files on a USB SSD), all
+  through the web UI: download 223.5 GB at about 42 MB/s, cancel and resume, start 2 min 14 s, chat, picture, unload.
+  The first prompt (31 tokens, Strata's own check) read in 47 s; "Vienna" after 48 s (0.6 tok/s), the picture ("It is a
+  solid red circle on a white background.") 26 tokens at 1.7 tok/s, encoded on the card in 0.1 s; 32 of 56 drafted tokens
+  kept. Engine log: 15.21 GB of experts on the card, a RAM store of up to 35.6 GB, the rest read from the files; 24.0 GiB
+  VRAM, 34 GiB container RAM and still growing, 0.4 GiB swap. The engine log's figures are not read into the memory table yet.
+- **Checked in the container before the load** (2026-12-23): list, form, Strata's plan and `strata launch --plan` (223.5 GB
+  for `GSQ-RCO-IQ1_S`, both `--set` accepted). Strata's plan text says "Drafting: MTP" for it.
 
 ### Ling-3.2-Air: the picture reader's place (offered since Strata 0.2.38)
 
@@ -671,13 +714,14 @@ The UI depends on these places in Strata (written against `v0.2.9`). Check them 
 
 **Read Strata's code from the image, not only from the Git tag** (found 2026-12-05): Strata rebuilt `0.2.27` under the same image tag after a hot fix (Control 0.1.74.4, `/opt/strata/terminal/VERSION`; the Qwen4 engine package 0.1.74.1), and the image's `terminal/` differs from the tag `v0.2.27` (e.g. `runner.py` takes `--drafting off` for Qwen4 only in the image). Copy it out with `docker create` + `docker cp …:/opt/strata/terminal` and diff that. CI builds from the tag name, so it always gets the image as it is at build time.
 
-Last check: `v0.2.38` on 2026-12-22, against `v0.2.36` (`v0.2.37` skipped; sources of the tag compared for the points below; new family Muse-Glimmer 1.5 30B, section 6, "Muse-Glimmer 1.5 30B"; nine more Qwen4 GGUF builds, eight of them (`AD-Uncensored-*`) CUDA only, listed without a change here; Qwen4's Loop also for the GGUF builds, now on HIP too: the form's hint corrected; the Qwen3.6 card functions unchanged; catalog check: 67 → 88 models on CUDA, 80 on HIP, names and probe match, KV formats `auto`, `nvfp4`, `q4_1`, `q5_0` added for Muse-Glimmer; the 64 fetched files of `terminal/` = image, Control 0.1.90; `strata install` still refused in the image, `UD-IQ1_S` still refused). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
+Last check: `v0.2.40` on 2026-12-23, against `v0.2.38` (`v0.2.39` skipped: its DeepSeek files are not the published ones; sources of the tag compared for the points below; new family DeepSeek-V4.1-Flash-1214, section 6, only partly wired into `strata launch`; Muse-Glimmer's picture reader on the card on AMD too; the Qwen3.6 card functions, `apply_cards()` and `glimmer_fit.launch_plan()` unchanged; NemoChonk GSQ-RCO GGUF builds prepared in Strata but not released, `GSQRCO_RELEASED`; catalog check: 88 → 91 models, names, probe and KV formats match, update texts unchanged; every file of the image's `terminal/` that the tag has too is identical, Control 0.1.92, the image leaves out `serve/fixtures`; `strata install` still refused in the image, `UD-IQ1_S` still refused). Earlier checks, back to `v0.2.13`: `AI/HISTORY.md`. Since `v0.2.16` Strata's repo is split into `engine/`, `app/`, `terminal/`, `docs/` and `tools/`: the Python sources named below are under `terminal/`, the desktop app under `app/` (was `apps/`), the Docker files under `tools/docker/`. The image has no `/opt/strata/seed` any more (section 4, step 2).
 
 - **Catalog probe** (`strata/catalog.py`, `CATALOG_PROBE`): `strata_cli.launch.catalog.Catalog`, `.strata.model_table()` (sizes with `context_fit` for own-path families), `.strata.own_families()` (field `own_path`), `.tables()[1]` (field `tag`), `.contexts()`, `.contexts_for()`. `Catalog.rows()` lists every family of `model_table()` (0.2.16 on); the probe must list the same. Qwen4's `vision_ready`, `parallel_offered` and `PARALLEL_MAX` (probe fields `reads_pictures`, `parallel_max`, 0.2.28), `main_parallel_offered` and `MAIN_PARALLEL_MAX` (0.2.32). Qwen4's `ple_choice_words`, `gguf_ple_role`, `gguf_files` (probe fields `ple_choices`, `option_files`, 0.2.32). Qwen4's `is_gguf_build`, `gguf_trunk_view`, `gguf_mtp_rt_name`, `GGUF_PROFILE_FILE` (probe field `gguf_made`, 0.2.29). Since 0.2.28 `setup.py` also imports from `terminal/tools/` (`download_source`); without it `setup.py` fails, and Strata then quietly drops every family of `setup.py`'s tables.
 - **Own-path engine** (`qwen36`, section 6, "Qwen3.6"): one card, the options it skips (`q36_engine.cu`, `strata::qwen35::run`), `own_path_fit.py`, its log lines.
 - **Native `.strata` families** (`hy4-flash`, `inkling-2-mini`, section 6, "Hy4-Flash and Inkling-2-Mini"): the `hy4`/`inkling` keys of `own_families()` and of the `model_table()` sizes (`placement`, `mode`), `hy4_family`/`inkling_family` `files_of` and `size_of`, the folder `models/<family>`, the flags they refuse (`hy4_kind.py`, `inkling_kind.py`), `--drafting`, the parallel limit (`inkling_fit.MAX_PARALLEL`), the GPU rules in `install_hy4_flash`/`install_inkling2`. `model_config.NATIVE_FAMILIES` names them; a new family of this kind needs an entry there and in the probe's `NATIVE_KINDS`. Since 0.2.25/0.2.26 also `ling32` and `qwen4` (`ling32_family`/`qwen4_family` `files_of`, `qwen4_family.gguf_files_of`, the `qwen4` fit row's `files` and `download_gb`, `PLE_FILES`, `LOOP_FILE`), and their `--mtp auto|on|off` sidecar (`runner.py`, `is_ling32`/`is_qwen4`).
 - **NemoChonk-Nano-95B-A7B** (`nemochonk`, section 6, "NemoChonk-Nano-95B-A7B", 0.2.35, 0.2.36): `nemochonk_family.FILES`, `DMTP5_FILE`, `TOKENIZER_DIR`, `SERVE_TOKENIZER_DIR`, `files_of()` (probe `files`, `option_files`, `shared_dirs`); `SHIPPED_BACKENDS` and the feed's `strata-nemochonk` rows for our flavors (RX 9000 / Strix Halo on Linux still missing?); `runner.apply_nemochonk_choices` (does a `.strata` build still drop `--kv` and `--tier`, so the form offers neither?); `MAX_GPUS` and `asymmetric_pair()` and when `launch_plan` passes `--peer-device` (card limit 2, note under the cards; does the launcher use `--peer-pool` yet?); `default_dmtp5`, `draft_arch`, `nemochonk_fit.default_drafting` and `drafts_here` (probe `dmtp5_default`, `dmtp5_possible`), `DRAFT_NOT_DOWNLOADED_WORDS`; `VISION_GPU_MIN_GIB` (the picture hint); `PARALLEL_MAX`; `serve/nemochonk_kind.memory_args` and `person_vram_reserve_mib` (does `--set vram-reserve-mib=N` still become `--vram-gib`?); the `[ncx] experts: POOL …` line (`engine_report`); `REASONING_ALIASES` (xhigh = max).
 - **Muse-Glimmer 1.5 30B** (`glimmer`, section 6, "Muse-Glimmer 1.5 30B", 0.2.38): `glimmer_family.files_of()`, `build_file()`, `size_of()`, `DFLASH_FILE` (probe `files`, `build_files`, `option_files`), `KV_FORMATS`, `REASONING_LEVELS`, `PARALLEL_MAX`; `glimmer_fit.fit_row()` and its keys `cards`, `mode`, `feasible`, `dflash` (does Strata's row follow the chosen cards now? Then `one_card_fit()` can go); does `runner.apply_cards()` set `--gpus` for `muse-glimmer` now (then `--set gpus=N` in `to_flags()` goes)? Does the engine take several requests on two cards, or more than two cards?
+- **DeepSeek-V4.1-Flash-1214** (`dsv41`, section 6, "DeepSeek-V4.1-Flash-1214", 0.2.39): `dsv41_family.files_of()`, `shards_of()`, `size_of()`; `dsv41_fit.fit_row()` (`mode`, `feasible`, `placement`). Does `runner.py` name the family among the native ones now: `setup_args()` with `--effort`, `--mtp`, `--parallel` (then offer them, and the drafter's file follows the choice); `derive_config()` without `--prompt-cache-spread` (then that `--set` in `to_flags()` goes); `apply_cards()` with `--gpus` (then the other goes)?
 - **The drafter by name** (`model_config.DRAFTING_MODES`, `DRAFTING` in `js/catalog.js`): `drafting.NAMED_ONLY_FAMILIES`, `AUTO_DFLASH2_NAMED`, `SUPPORTED_FAMILIES` and `settings.DRAFTING_MODES`. A family that gains a drafter menu in Strata's app gets an entry.
 - **Options of one family** (`model_config.FAMILY_OPTIONS`, `FAMILY_OPTIONS` in `js/catalog.js`): the `strata launch` flags in `strata_cli/launch/cmd.py` and `settings.py` (`TIER_MODES`, `EFFORT_MODES`, `PLE_MODES`, `LOOP_MODES`, `THINKING_MODES`, `--expert-skip`, `--cpu-coexec`, the budgets). A new flag a family brings goes into the form (user, 2026-12-05: common ones visible, expert ones under Advanced).
 - **Builds `strata launch` does not download** (Hy4-Flash GGUF, 0.2.25): `strata_cli/launch/cmd.py` raises "… is a Hy4-Flash GGUF build: download it in the app …" for `hy4_gguf.canonical(model)`; the probe marks them `manual_download` and the page adds a `Strata Supervisor info:` under Strata's error. Check whether a newer Strata downloads them, then drop the mark.
@@ -701,6 +745,7 @@ Last check: `v0.2.38` on 2026-12-22, against `v0.2.36` (`v0.2.37` skipped; sourc
 - **RAM estimate** (`js/estimate.js`: `EST`): constants from a `coder IQ1_M` run on the 7900 XTX, engine 0.1.55; rules from `docs/AMD_HIP_PERFORMANCE.md` (4 GiB headroom) and `native-fit.ts` (KV cache). Conversation cache (`conversationCapGib`): up to 8 GiB when the engine sizes it; since `v0.2.22` Control's rule in `strata_control/conversation_cache_size.py` (min of 40 % of the free RAM after the model, ¼ of the RAM or the container limit, 128 GiB; only above 8 GiB; Flash-Next engine only, `serve/server.py` `engine_args`, not Hy4-Flash or Inkling-2-Mini). The UI shows ¼ of `limits.ram_bytes`, at least 8 GiB, as the cap; with `--memory 25g` that stays 8 GiB.
 - **Qwen3.6 on two cards** (open): does a `--gpu-roles` launch now give `[main, peer]`? `strata_control/gpu_roles.py` `order`, `strata_cli/launch/runner.py` `apply_q36_peer`. In 0.2.22 the main card ends up as the peer. Not fixed by Strata 0.3: take it up anyway.
 - **KV formats of their own** (`model_config.OWN_KV_FORMATS`, `kvChoices` in `js/catalog.js`): `launch/settings.py` `KV_MODES` (what `strata launch --kv` accepts), `inkling_kv_modes`/`safe_inkling_kv`, and in `launch/runner.py` the `qwen35moe` branch that passes `fp32`/`fp16`/`fp8`/`fp4` (of which `launch --kv` takes `fp16` and `fp8`). Qwen4-35B-A3B: `qwen4_family.KV_CHOICES`, `KV_READY`, `KV_BACKENDS` (fp8 CUDA only).
+- **Files under a config's name** (`AppState._strata_logs()`, `_strata_files()`: at a rename the logs move and the rest is removed, at a delete all of them are): `launch-presets/<name>.json`, `launch/<name>.json`, `.choices.json`, `.engine.log`, `profiles/launch-<name>.json`, `.launch-<name>.lock`, `.history/launch-<name>`, `runtime/launch-<name>.server.log`, `.host.log` (Strata rotates these two at 10 MB to `.1`; the engine log only grows, so `_rotate_engine_log()` makes it `.1` before a load when it is over 1 MB): still these, still nothing else?
 - **Runtime folders:** `runtime` and `procs` must belong to the running user, mode 0700 (`strata_control/runtime.py`).
 - **`--plan --output json`:** shape `{"ok", "plan": {...}}` or `{"ok": false, "error": {...}}`.
 - **Own GGUF folders** (section 7, "Own GGUF folders"): `strata launch --plan --model-path <folder>` without `--model` must still pick family and version and return them in `plan.model.family`/`plan.model.model`; a refusal in `error.message`.

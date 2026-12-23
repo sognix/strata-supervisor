@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app" / "backend"))
@@ -266,6 +267,79 @@ class WebTest(unittest.TestCase):
         self.assertTrue((root / "config" / "supervisor-settings" / "dashboard-model-groups.toml").is_file())
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": [{"name": "A", "configs": ["m1"]}, {"name": "a"}]}, origin)[0], 400)
         self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": []}, {"Origin": "http://evil.example"})[0], 403)
+
+    def test_rename(self) -> None:
+        root = Path(self._tmp.name)
+        self.app.config_dir = root / "config"
+        self.app.owner = Owner(os.getuid(), os.getgid())
+        launch, conf, runtime = (root / d for d in ("data/state/strata/launch", "data/config/strata", "data/state/strata/runtime"))
+        presets, profiles = conf / "launch-presets", conf / "profiles"
+        self.app.engine_log_dir, self.app.data_dir = launch, root / "data"
+        for folder in (root / "config", launch, presets, runtime, profiles / ".history" / "launch-old-one", profiles / ".history" / "launch-other"):
+            folder.mkdir(parents=True, exist_ok=True)
+        for name in ("old-one", "other"):
+            self.assertEqual(self.call("POST", f"/api/models/{name}", {"model": "Q2_0", "notes": name})[0], 200)
+        groups = [{"name": "G", "configs": ["other", "old-one"]}]
+        self.assertEqual(self.call("POST", "/api/dashboard-groups", {"groups": groups})[0], 200)
+        logs = {**{launch / f"old-one.engine.log{e}": launch / f"new-one.engine.log{e}" for e in ("", ".1")},
+                **{runtime / f"launch-old-one{e}": runtime / f"launch-new-one{e}" for e in (".server.log", ".server.log.1", ".host.log")}}
+        mine = [*logs, *(launch / f"old-one{e}" for e in (".json", ".choices.json")), presets / "old-one.json",
+                profiles / "launch-old-one.json", profiles / ".launch-old-one.lock", profiles / ".history" / "launch-old-one" / "a.json"]
+        others = [launch / "other.json", launch / "old-one-2.json", presets / "other.json", profiles / "launch-other.json",
+                  profiles / ".history" / "launch-other" / "a.json", runtime / "launch-other.server.log", runtime / ".activity.lock"]
+        for path in mine + others:
+            path.write_text(path.name)
+        (launch / "new-one.engine.log").write_text("of a config deleted earlier")
+        self.app.launcher._outputs["old-one"] = deque(["last load"])
+        # refused: nothing changes
+        self.assertEqual(self.call("POST", "/api/models/old-one/rename", {"to": "other"})[0], 400)
+        for bad in ({"to": "Bad Name"}, {"to": "../x"}, {}, {"to": 3}, {"to": "new-one", "config": {"model": "Q2_0", "kv": "no"}}):
+            self.assertEqual(self.call("POST", "/api/models/old-one/rename", bad)[0], 400, bad)
+        self.assertEqual(self.call("POST", "/api/models/missing/rename", {"to": "new-one"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/models/missing/rename", {"to": "new-one", "config": {"model": "Q2_0"}})[0], 400)
+        self.app.launcher._active = "old-one"
+        self.assertEqual(self.call("POST", "/api/models/old-one/rename", {"to": "new-one"})[0], 400)
+        self.app.launcher._active = None
+        self.assertEqual(self.app.store.names(), ["old-one", "other"])
+        self.assertTrue(all(p.is_file() for p in mine))
+        # renamed: settings of the form, place in the group, Strata's files of the old name only
+        status, data = self.call("POST", "/api/models/old-one/rename", {"to": "new-one", "config": {"model": "IQ3_S", "notes": "n"}})
+        self.assertEqual((status, data), (200, {"renamed": "old-one", "to": "new-one"}))
+        self.assertEqual(self.app.store.names(), ["new-one", "other"])
+        self.assertEqual((self.app.store.load("new-one").model, self.app.store.load("other").notes), ("IQ3_S", "other"))
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], [{"name": "G", "configs": ["other", "new-one"]}])
+        self.assertFalse(any(p.exists() for p in [*mine, profiles / ".history" / "launch-old-one"]))
+        self.assertTrue(all(p.is_file() for p in others))
+        self.assertEqual([new.read_text() for new in logs.values()], [old.name for old in logs])   # the logs go along
+        self.assertEqual(self.app.launcher.output("new-one"), ["last load"])
+        self.assertEqual(self.call("POST", "/api/models/new-one/rename", {"to": "third"})[0], 200)   # the name alone
+        self.assertEqual(self.app.store.load("third").model, "IQ3_S")
+        # deleted: everything under its name goes, logs too; other configs' files stay
+        third = [Path(str(p).replace("old-one", "third")) for p in mine]
+        for path in third:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        self.app.launcher._active = "third"
+        self.assertEqual(self.call("POST", "/api/models/third/delete", {})[0], 400)                  # loaded: nothing goes
+        self.app.launcher._active = None
+        self.assertTrue(all(p.is_file() for p in third))
+        self.assertEqual(self.call("POST", "/api/models/third/delete", {}), (200, {"deleted": "third"}))
+        self.assertFalse(any(p.exists() for p in [*third, profiles / ".history" / "launch-third"]))
+        self.assertTrue(all(p.is_file() for p in others))
+        self.assertEqual(self.call("GET", "/api/dashboard-groups")[1]["groups"], [{"name": "G", "configs": ["other"]}])
+
+    def test_engine_log_is_rotated_before_a_load(self) -> None:
+        self.app.engine_log_dir = Path(self._tmp.name) / "launch"
+        self.app.engine_log_dir.mkdir()
+        log, old = (self.app.engine_log_dir / f"m1.engine.log{e}" for e in ("", ".1"))
+        self.app._rotate_engine_log("m1")                                   # no log yet
+        log.write_bytes(b"a" * api.ENGINE_LOG_MAX_BYTES)
+        self.app._rotate_engine_log("m1")
+        self.assertEqual((log.exists(), old.exists()), (True, False))       # not over the limit
+        old.write_text("older")
+        log.write_bytes(b"b" * (api.ENGINE_LOG_MAX_BYTES + 1))
+        self.app._rotate_engine_log("m1")
+        self.assertEqual((log.exists(), old.stat().st_size), (False, api.ENGINE_LOG_MAX_BYTES + 1))
 
     def test_changes_need_json_and_same_origin(self) -> None:
         good = {"model": "Q2_0"}

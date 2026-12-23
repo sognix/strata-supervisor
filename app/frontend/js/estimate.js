@@ -122,11 +122,12 @@ function nativeEstimate(row) {
   // picture reader on the CPU), and a mode word ("drive", "cross_tier_ssd": part is read from the SSD). The others:
   // where the experts go, in GB. Muse-Glimmer 1.5 30B (glimmer_fit.fit_row, Strata 0.2.38), a dense model: weights,
   // drafter and picture reader in GiB, for one card (catalog.py one_card_fit); "hybrid_cpu_ffn": some layers' feed-
-  // forward parts are computed on the CPU, never read from the SSD.
-  const whole = ["qwen4", "nemochonk", "glimmer"].includes(row.native);
+  // forward parts are computed on the CPU, never read from the SSD. DeepSeek-V4.1-Flash-1214 (dsv41_fit.fit_row, 0.2.39):
+  // the model in GiB without its Engram table, which is read from the SSD all the time; "ssd_spill": experts too.
+  const whole = ["qwen4", "nemochonk", "glimmer", "dsv41"].includes(row.native);
   const scale = whole ? 1 : GB_PER_GIB;
   return { native: row.native, onCards: p.vram_gb / scale, inRam: (p.ram_gb || 0) / scale, ssd: (p.ssd_gb || 0) / scale,
-    wholeModel: whole, ssdMode: ["cross_tier_ssd", "drive"].includes(fit.mode),
+    wholeModel: whole, ssdMode: ["cross_tier_ssd", "drive", "ssd_spill"].includes(fit.mode),
     cpuPart: fit.mode === "hybrid_cpu_ffn", tooBig: fit.feasible === false,
     mode: fit.mode || "", contextText: n ? (n % 1024 === 0 ? `${n / 1024}K` : String(n)) : "its default" };
 }
@@ -199,6 +200,9 @@ export function fitOf(cfg) {
       if (est.tooBig || est.inRam > ram) return { level: "no", label: "too big", text: `${text} It does not fit in both together.` };
       return est.cpuPart ? { level: "slow", label: "partly on CPU", text: `${text} What does not fit on the card is computed on the CPU: slower.` }
         : { level: "ok", label: "fits", text };
+    }
+    if (est.native === "dsv41" && est.tooBig) {
+      return { level: "no", label: "card too small", text: `${text} Strata asks for a card with 12 GB or more.` };
     }
     if (est.inRam > ram) {
       return { level: "slow", label: "SSD reads",

@@ -22,7 +22,7 @@ from ..strata import catalog
 from ..strata.engine_report import memory_report
 from ..strata import metrics, model_files, own_models
 from ..strata import model_config as mc
-from ..strata.launcher import LaunchError, Launcher
+from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.placeholder import Placeholder
 from . import changelog, dashboard_groups
 
@@ -30,6 +30,7 @@ GIB = 1024 ** 3
 
 STATUS_CACHE_S = 2.0
 LIVE_CACHE_S = 1.0
+ENGINE_LOG_MAX_BYTES = 1024 * 1024   # over this a load starts a new engine log (AppState._rotate_engine_log)
 
 # Strata prints the start of the key in its launch summary ("API key  647ed19ee7••••"). The key is
 # shown only on request (IMPLEMENTATION.md, 5), so that part is hidden in every log the UI serves.
@@ -121,13 +122,14 @@ class AppState:
     gpu_source: GpuSource | None
     strata_bin: Path
     python_bin: Path
-    engine_log_dir: Path
+    engine_log_dir: Path                          # Strata's launch folder: <name>.json, .choices.json, .engine.log
     allowed_hosts: frozenset[str] = frozenset()
     cgroup_dir: Path = Path("/sys/fs/cgroup")
     meminfo: Path = Path("/proc/meminfo")
     models_root: Path = Path("/models")           # "Own GGUF files" in the template, mounted read-only
     strata_models_dir: Path | None = None         # the models Strata downloaded itself, for their architectures
     runner: Callable[[list[str], float], tuple[int, str]] = commands.run_command
+    data_dir: Path | None = None                  # /data: Strata's own files of a config (_rename_strata_files)
     config_dir: Path | None = None                # /config: holds changelog.SEEN_FILE
     owner: Owner = Owner(99, 100)                 # PUID/PGID for the files written to /config
     changelog_path: Path = field(default_factory=changelog.default_path)
@@ -280,8 +282,10 @@ class AppState:
             if not files:
                 return None
             names = [str(f["name"]) for f in files]
+            # exact: counted file by file and piece by piece, so the page may show it beside Strata's line
             return {"bytes": model_files.files_bytes(folder, names) if folder else 0,
-                    "total_bytes": sum(f["bytes"] for f in files)}
+                    "total_bytes": sum(f["bytes"] for f in files), "exact": True,
+                    "writing": bool(folder) and model_files.being_written(folder, names)}
         size = model_files.folder_bytes(folder) if folder else 0
         return {"bytes": size, "total_bytes": int(row["download_gb"] * 1e9)}
 
@@ -598,13 +602,80 @@ class AppState:
         self.store.save(name, cfg)
         return {"saved": name}
 
+    def rename(self, name: str, body: dict) -> dict:
+        """Rename a config, and save the form's settings with it (`config`). Its place in the dashboard's groups stays.
+        Not while it is the loaded model: Strata's running profile carries the name. Its logs take the new name, Strata's
+        other files of the old one go (user, 2026-12-23)."""
+        new_name = body.get("to")
+        if not isinstance(new_name, str):
+            raise mc.ConfigError("Say the new name.")
+        if self.launcher.active == name:
+            raise mc.ConfigError(f"{name} is the loaded model. Unload it before renaming it.")
+        if self.store.path_of(new_name).exists():
+            raise mc.ConfigError(f"Settings named {new_name} already exist.")
+        if body.get("config") is not None:
+            self.store.path_of(name)
+            if name not in self.store.names():
+                raise mc.ConfigError(f"There are no settings for {name}.")
+            self.save(name, body["config"])
+        self.store.rename(name, new_name)
+        self.launcher.rename_output(name, new_name)
+        if self.config_dir:
+            dashboard_groups.rename_config(self.config_dir, name, new_name, self.owner)
+        self._rename_strata_files(name, new_name)
+        return {"renamed": name, "to": new_name}
+
+    def _strata_logs(self, name: str) -> list[Path]:
+        """The logs Strata keeps under a config's name: the engine log (with its .1, _rotate_engine_log) and the two
+        runtime logs (runtime.py, rotated to .1 at 10 MB). The same order for every name."""
+        logs = [self.engine_log_dir / f"{name}{end}" for end in (".engine.log", ".engine.log.1")]
+        if self.data_dir:
+            runtime = self.data_dir / "state" / "strata" / "runtime"
+            logs += [runtime / f"{profile_of(name)}{end}" for end in (".server.log", ".server.log.1", ".host.log", ".host.log.1")]
+        return logs
+
+    def _strata_files(self, name: str) -> list[Path]:
+        """What else `strata launch` writes under a config's name, and writes again at the next load: preset, run config,
+        choices, and the profile launch-<name> with its history and lock file (profiles.py; the name is inside too)."""
+        files = [self.engine_log_dir / f"{name}{end}" for end in (".json", ".choices.json")]
+        if self.data_dir:
+            strata, profile = self.data_dir / "config" / "strata", profile_of(name)
+            files += [strata / "launch-presets" / f"{name}.json", strata / "profiles" / f"{profile}.json",
+                      strata / "profiles" / f".{profile}.lock", strata / "profiles" / ".history" / profile]
+        return files
+
+    def _remove_strata_files(self, name: str, paths: list[Path]) -> None:
+        """Strata (0.2.40) never cleans these up itself. A file that cannot be removed is only logged: the rename or
+        delete itself is done."""
+        for path in paths:
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as exc:
+                logbuf.log("[!]", f"Could not remove {path} of {name}: {exc}")
+
+    def _rename_strata_files(self, name: str, new_name: str) -> None:
+        """The logs move to the new name, so the Logs page and the memory figures stay; the rest is removed."""
+        for path, target in zip(self._strata_logs(name), self._strata_logs(new_name)):
+            try:
+                os.replace(path, target)   # a log already there is left over from an older config of that name
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logbuf.log("[!]", f"Could not rename {path} after renaming {name}: {exc}")
+        self._remove_strata_files(name, self._strata_files(name))
+
     def delete(self, name: str) -> dict:
+        """Delete a config and everything Strata keeps under its name, logs too (user, 2026-12-23). The model files stay."""
         if self.launcher.active == name:
             raise mc.ConfigError(f"{name} is the loaded model. Unload it first.")
         self.store.delete(name)
         self.launcher.forget_output(name)
         if self.config_dir:
             dashboard_groups.forget_config(self.config_dir, name, self.owner)   # its group stays, also when empty
+        self._remove_strata_files(name, self._strata_logs(name) + self._strata_files(name))
         return {"deleted": name}
 
     def dashboard_groups(self) -> dict:
@@ -641,10 +712,23 @@ class AppState:
         cfg = self.store.load(name)
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
-        self.launcher.start(name, mc.to_flags(cfg))
+        self.launcher.start(name, mc.to_flags(cfg), before=lambda: self._rotate_engine_log(name))
         self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}
+
+    def _rotate_engine_log(self, name: str) -> None:
+        """Before a load: an engine log over ENGINE_LOG_MAX_BYTES becomes `.1` (an older `.1` goes) and the engine starts
+        a new one. Strata only appends to it (serve/appendlog.py). At the load, not at the unload, so the last run's log
+        and memory figures stay on the pages, and a crash is covered too (user, 2026-12-23)."""
+        path = self.engine_log_dir / f"{name}.engine.log"
+        try:
+            if path.stat().st_size > ENGINE_LOG_MAX_BYTES:
+                os.replace(path, path.with_name(path.name + ".1"))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logbuf.log("[!]", f"Could not rotate {path}: {exc}")
 
     def unload(self) -> dict:
         if self.launcher.active is None:
