@@ -31,8 +31,10 @@ export function modelSection(ctx) {
   let ownModels = null;  // /api/own-models
   let autoName = "";     // the last suggested name; replaced on the next pick as long as nobody typed over it
 
+  // Strata's running profile carries the name, so it is fixed only while this config is the loaded model
+  const isLoaded = Boolean(entry && state.status && state.status.model.active === name);
   const nameInput = input({ name: "config_name", class: "mono", required: true, pattern: NAME_PATTERN.source.slice(1, -1),
-    maxlength: 48, value: name || "", readonly: Boolean(entry) });
+    maxlength: 48, value: name || "", readonly: isLoaded });
   // Family and version are Strata's own names (`--family`, `--model`): lists from Strata's catalog, text fields only
   // when the catalog could not be read. A value the catalog does not know (an older settings file) stays selectable.
   const useLists = cat.rows.length > 0;
@@ -52,7 +54,9 @@ export function modelSection(ctx) {
   const preparedBox = el("div", { class: "col-12" }, chosen, picker);
   const node = card({ num: 1, title: "Model", hint: "what to run" }, sourceTabs, preparedBox,
     el("div", { class: "fields" },
-      field("Name", nameInput, entry ? "fixed once saved" : "lowercase, used for Strata's preset"),
+      field("Name", nameInput, isLoaded ? "fixed while the model is loaded: unload it to rename it"
+        : entry ? "lowercase · a new name renames these settings; their log goes along"
+        : "lowercase, used for Strata's preset"),
       folderField,
       field("Family", familyInput, "Strata's model family; empty only when the version is unique"),
       el("label", { class: "f" }, el("b", {}, "Version"), modelInput, versionExplain)),

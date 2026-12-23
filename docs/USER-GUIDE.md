@@ -116,7 +116,9 @@ The normal way: Strata downloads the files itself.
    green "fits", yellow "SSD reads" (only with a RAM budget or "From the model files"), red "too big".
    The choice fills in Family, Version and a name proposal.
 3. **Name:** a short lowercase name, e.g. `iq3s-128k`. It names the config file and Strata's preset. You can
-   keep several configs for the same model, e.g. `q2-32k` and `q2-128k`.
+   keep several configs for the same model, e.g. `q2-32k` and `q2-128k`. You can change the name later: type a new one
+   in the config's **Settings** and press **Save**. The config keeps its place in your dashboard groups, its log
+   and its memory figures. While the model is loaded the name is fixed.
 4. Set the other sections (see section 6) and press **Save**. **Plan** asks Strata what the current form
    would do, without saving.
 5. On the config's **Overview** press **Check download**. Strata answers without changing anything: how much is
@@ -374,13 +376,33 @@ it fits, and there are no RAM modes and no VRAM reserve. All its builds are in o
   choice: after **off**, choose **on** to get it back.
 - **Pictures:** with **on** Strata reads them on the card from 24 GB of VRAM, else on the CPU; **on, reader on the card**
   and **on, reader on the CPU** choose yourself. The reader takes about 2 GB
-  there. On AMD cards Strata 0.2.38 always reads pictures on the CPU for this model.
+  there. On AMD cards this works since Strata 0.2.39; before, pictures were always read on the CPU.
 - **Thinking effort** (section 2): low, medium, high or xhigh; xhigh by default. It cannot be switched off. A request to
   the API can still ask for another level.
 - **Parallel requests:** up to 64 on one card, one at a time by default. Each one needs room for its own context.
 - **Cards:** a new config starts on the main card only. A second card as helper splits the model over both by their
   memory, for the bigger builds; the main card holds the last part and the drafter. With two cards it answers one
   request at a time. Two at most. Strata's figures in the list and on the model page are for one card.
+
+### DeepSeek-V4.1-Flash-1214
+
+A very big model on an engine program of its own (Strata 0.2.39). Its experts go on the card first, then into RAM, and
+what fits in neither is read from the SSD while the model answers. Strata asks for a card with at least 12 GB and for
+64 GB of RAM; with less RAM more is read from the SSD, which is much slower. All its builds are in one folder
+(`/data/Strata-data/models/deepseek41`).
+
+- **Builds:** ISTA-DASLab's `GSQ-RCO-IQ1_S` (103.8 GB), `-IQ1_M` (121.0 GB) and `-IQ2_XXS` (138.8 GB). On top come files
+  every build shares: the Engram table (110.6 GB), the drafter (8.5 GB) and the picture reader (0.5 GB, with pictures
+  on). The first download is therefore 224 to 258 GB.
+- **Engram table:** read from the SSD all the time, so use a fast SSD.
+- **Context** up to 1M; on one card with 16 GB or less 32K to 256K.
+- **Drafter (DSpark-3):** drafts several words per step; the answer stays the same. It is on by default. With **off** its
+  file is downloaded all the same.
+- **Pictures:** with **on** Strata reads them on the card from 24 GB of VRAM, else on the CPU.
+- **Cards:** the model is split over every card that is on. Several cards are not tested yet.
+- **Not offered:** thinking effort, KV format and parallel requests. Strata 0.2.40 does not pass effort and parallel
+  requests on to this model's engine, and the engine has no choice of KV format. It thinks with Strata's default (high); a
+  request to the API can ask for another level.
 
 ## 7. Loading, unloading, switching
 
@@ -452,7 +474,9 @@ Good to know:
 ## 9. Logs
 
 - **A config's Logs tab:** the output of its last load in this container run, and its engine log. The engine
-  log is kept on disk, so it is shown even when the model is not loaded ("from the last run").
+  log is kept on disk, so it is shown even when the model is not loaded ("from the last run"). When it is bigger than
+  1 MB, the next load starts a new one and keeps the old one beside it as `<name>.engine.log.1` in
+  `/data/state/strata/launch` (one old log per config; the page shows the current one).
 - **Logs page:** Strata's last output ("Launch": a load, or Strata's setup when a newer model file is downloaded)
   and the engine log of the loaded model side by side, plus the "Container log": the web UI's own log, the same as
   `docker logs` or the container's log in Unraid, with every message tagged "Strata error/info:" or
@@ -483,12 +507,13 @@ notes = ""
 
 ## 11. Removing configs and models
 
-- The trash can next to a config in the sidebar, or **Delete** in its Settings, removes only the config file.
-  The model files stay in `/data`.
+- The trash can next to a config in the sidebar, or **Delete** in its Settings, removes the config and
+  everything that belongs to it: its logs and the small files Strata keeps under its name (preset, profile, start files).
+  The page asks first. The model files stay in `/data`.
 - The **Models** page lists Strata's downloads and your own GGUF folders with their size and the configs that
   use them. The trash can deletes a model folder after a confirmation (a Strata model together with its
   prepared data; the shared draft layer stays). Nothing can be deleted while a model is loaded.
-- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B and Muse-Glimmer 1.5 30B keep all
+- Hy4-Flash, Inkling-2-Mini, Ling-3.2-Air, Qwen4-35B-A3B, NemoChonk-Nano-95B-A7B, Muse-Glimmer 1.5 30B and DeepSeek-V4.1-Flash-1214 keep all
   their builds in one folder. There the page shows a heading per family, one row per build below it and then the files the builds share
   (picture reader, drafter, NemoChonk's `tokenizer` folder, and so on). A click on a heading folds its family ("Collapse all" / "Expand all" fold every one); other
   downloads follow under "Other models". The trash can on a build deletes only that build's files; shared files are

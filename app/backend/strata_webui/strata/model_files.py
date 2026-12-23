@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from .model_config import NATIVE_FAMILIES
@@ -121,6 +122,23 @@ def files_bytes(folder: Path, names: list[str]) -> int:
     return total
 
 
+WRITING_WINDOW_S = 60.0
+
+
+def being_written(folder: Path, names: list[str], now: float | None = None) -> bool:
+    """Is one of these files being downloaded right now: an unfinished piece of it (`<name>.part`, `<name>.part-01`, …)
+    was written in the last minute. Says so also while Strata's progress line talks about something else."""
+    now = time.time() if now is None else now
+    for path in _children(folder):
+        if any(path.name.startswith(n + ".part") for n in names) and not path.name.endswith((".chunks", ".src", ".done")):
+            try:
+                if now - path.stat().st_mtime <= WRITING_WINDOW_S:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def _holds_strata_files(path: Path) -> bool:
     """A folder of a family with an engine program of its own: listed file by file. Found by its name (models/<family>)
     or by a .strata file in it; Inkling-2-Mini's GGUF builds with pictures off leave only .gguf files there."""
@@ -186,13 +204,22 @@ def _grouped(folder: Path) -> list[tuple[str, Path | None, list[Path]]]:
     return out
 
 
+def _disk_bytes(path: Path, size: int) -> int:
+    """Bytes the disk really holds of a file; its size where that cannot be read."""
+    try:
+        return path.lstat().st_blocks * 512
+    except (OSError, AttributeError):
+        return size
+
+
 def _partial_entry(folder: Path, name: str, helpers: list[Path]) -> dict:
     """A download that has not finished: one entry for the .part file and its .chunks and .src (for a file fetched in
-    parts: every part and the .joining file), deleted together. Its size is what the files take (a resumed .part file
-    has its full size from the start, so it says nothing about the progress). Its path is the file it becomes, which
+    parts: every part and the .joining file), deleted together. Its size is what the files take on the disk: a .part file
+    is written in pieces at their own offsets, so its length soon is nearly the whole file's, with holes. Its path is the file it becomes, which
     is not there yet: the part being fetched changes while it runs, and delete() finds the entry by its path."""
     sizes = [_size(p) for p in helpers]
-    return {"name": name, "path": str(folder / name), "kind": "partial", "size_bytes": sum(s for s, _ in sizes),
+    return {"name": name, "path": str(folder / name), "kind": "partial",
+            "size_bytes": sum(min(s, _disk_bytes(p, s)) for (s, _), p in zip(sizes, helpers)),
             "hard_linked": any(h for _, h in sizes), "link_target": None, "parts": [str(p) for p in helpers]}
 
 

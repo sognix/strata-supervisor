@@ -232,6 +232,36 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   assert.equal(verdict({ mode: "hybrid_cpu_ffn", feasible: false }).level, "no");
 });
 
+test("Muse-Glimmer 1.5 30B: AMD cards read pictures where the person says (Strata 0.2.39)", () => {
+  const hint = (backend) => engineOf({ native: "glimmer" }).pictureHint({ native_fit: { backend } });
+  assert.equal(hint("hip"), hint("cuda"));
+});
+
+test("DeepSeek-V4.1-Flash-1214: files, cards, names and verdicts (Strata 0.2.40)", () => {
+  const row = (extra) => ({ family: "deepseek41", family_title: "DeepSeek-V4.1-Flash-1214", model: "GSQ-RCO-IQ1_S", native: "dsv41",
+    folder: "deepseek41", files: [{ name: "a-GSQ-RCO-IQ1_S-00001-of-00005.gguf", bytes: 104e9 }, { name: "x-Engram-IQ4_NL.gguf", bytes: 111e9 },
+      { name: "dspark-x.gguf", bytes: 8e9 }, { name: "mmproj-x.gguf", bytes: 1e9 }], build_files: ["a-GSQ-RCO-IQ1_S-00001-of-00005.gguf"],
+    native_fit: { context: 131072, mode: "hybrid_ram_vram", feasible: true, placement: { vram_gb: 22, ram_gb: 20, ssd_gb: 0 }, ...extra } });
+  const ds = row();
+  assert.equal(engineOf(ds).id, "dsv41");
+  assert.equal(engineOf(ds).cardLimit("cuda"), Infinity);
+  assert.equal(maxParallel(ds), 1);
+  assert.equal(kvChoices(ds, "cuda"), null);
+  assert.equal(versionLabel(ds), "GSQ-RCO · IQ1_S");
+  assert.equal(downloadGb(ds, { vision: "on", mtp: "" }), 224);
+  assert.equal(downloadGb(ds, { vision: "off", mtp: "off" }), 223);      // setup fetches the drafter also with off
+  assert.deepEqual(drafterFact(ds, ""), ["Drafter", "Strata's choice (on)"]);
+  assert.deepEqual(drafterFact(ds, "off"), ["Drafter", "off"]);
+  const verdict = (extra) => {
+    state.models = { configs: [], catalog: { rows: [row(extra)] } };
+    state.status = { gpus: [], limits: { ram_bytes: 48 * GIB, swap_bytes: 0, ram_from: "container" }, model: {} };
+    return fitOf({ family: "deepseek41", model: "GSQ-RCO-IQ1_S", context: "32k", gpu_roles: "" });
+  };
+  assert.equal(verdict().level, "ok");
+  assert.equal(verdict({ mode: "ssd_spill" }).label, "SSD reads");
+  assert.equal(verdict({ mode: "ssd_spill", feasible: false }).label, "card too small");
+});
+
 test("what 0 parallel requests means follows the engine", () => {
   assert.equal(parallelDefault({ family: "glimmer", model: "Q8_0", native: "glimmer", parallel_max: 64 }), "one at a time");
   assert.equal(parallelDefault(qwen4), "one at a time");                                  // this build takes one

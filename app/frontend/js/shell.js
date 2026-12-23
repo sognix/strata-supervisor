@@ -17,7 +17,8 @@ export function navAction(name, title, action) {
 const onConfigPage = (name) => location.hash === `#/configs/${name}` || location.hash.startsWith(`#/configs/${name}/`);
 
 export async function deleteConfig(name) {
-  if (!confirm(`Delete the settings “${name}”? The model files in /data are not touched.`)) return;
+  if (!confirm(`Delete the config “${name}”?\n\nEverything that belongs to it is deleted too: its logs, and the preset, `
+    + "profile and start files Strata keeps for it. This cannot be undone.\n\nThe downloaded model files stay.")) return;
   try {
     await api(`/api/models/${name}/delete`, {});
     await refreshModels();

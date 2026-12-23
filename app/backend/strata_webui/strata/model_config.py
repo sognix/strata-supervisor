@@ -32,6 +32,7 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); Strata's own .strata builds plan their cache themselves
 # and the launch drops --kv for them (runner.py apply_nemochonk_choices), so the form offers none. Muse-Glimmer 1.5 30B
 # (Strata 0.2.38): glimmer_family.KV_FORMATS; its default "auto" follows the card and is always passed (to_flags).
+# DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): none, its engine has no --kv.
 OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
@@ -41,6 +42,7 @@ OWN_KV_FORMATS = {
     "ling-3.2-air": (),
     "nemochonk": ("bf16", "q8_0", "q4_0"),
     "glimmer": ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"),
+    "deepseek41": (),
 }
 VISION_MODES = ("off", "on", "gpu", "cpu")
 MTP_MODES = ("", "on", "off", "auto")
@@ -60,11 +62,15 @@ RAM_MODES = ("normal", "resident-experts", "budget", "mmap-experts")
 # default_dmtp5, the probe's dmtp5_default); setup then fetches the 1 GB file with the model.
 # Muse-Glimmer 1.5 30B (Strata 0.2.38) too, with .gguf files: a dense model, its drafter is the DFlash-2 file, switched
 # with `--mtp on|off` (no auto; Strata's default follows the card, glimmer_fit.plan).
-NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk", "glimmer"})
+# DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) too, with .gguf files: its drafter is the DSpark-3 file, on by default and
+# switched off with `--drafting off` (serve/dsv41_kind.py); setup fetches the file either way.
+NATIVE_FAMILIES = frozenset({"hy4-flash", "inkling-2-mini", "ling-3.2-air", "qwen4-35b-a3b", "nemochonk", "glimmer",
+                             "deepseek41"})
 LING = "ling-3.2-air"
 QWEN4 = "qwen4-35b-a3b"
 NEMOCHONK = "nemochonk"
 GLIMMER = "glimmer"
+DSV41 = "deepseek41"
 MTP_SIDECAR_FAMILIES = frozenset({LING, QWEN4})
 MTP_FLAG_FAMILIES = MTP_SIDECAR_FAMILIES | {NEMOCHONK, GLIMMER}  # the native families whose drafter `--mtp` switches
 # Native families whose picture reader runs where the person says (`--vision gpu|cpu`): NemoChonk-Nano-95B-A7B
@@ -77,8 +83,9 @@ READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
 # from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
 # one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
-# only on one card: with two its engine refuses to start (_validate); the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64}
+# only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one, because
+# `strata launch` (0.2.40) does not pass --parallel on to its engine; the others up to 8.
+MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64, DSV41: 1}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
@@ -87,6 +94,7 @@ MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 
 # (Strata 0.2.35): --effort (off/low/high/xhigh; Strata turns xhigh into the model's "max", nemochonk_family.REASONING_ALIASES).
 # Its --tier is left out: Strata's .strata builds plan the tiers themselves and the launch does not pass it to the engine.
 # Muse-Glimmer 1.5 30B (Strata 0.2.38): --effort low|medium|high|xhigh; Strata reads "off" as low, so it is not offered.
+# DeepSeek-V4.1-Flash-1214 (0.2.40): none; `strata launch` takes --effort but does not pass it on for this family.
 # An option can belong to several families (effort). The drafter (--drafting) is offered to two families, so it has its
 # own table below.
 THINKING_MODES = ("", "on", "off")
@@ -128,6 +136,8 @@ MANAGED_SET_NAMES = frozenset({
     "resident-experts", "resident-budget-gib", "mmap-experts", "vram-reserve-mib", "vram-reserve-later-mib",
     "host", "port", "parallel", "gpu", "gpu-roles", "api-key", "vision", "mtp", "kv", "max-context",
 })
+# The same for one family: to_flags() sets these itself.
+FAMILY_SET_NAMES = {GLIMMER: frozenset({"gpus"}), DSV41: frozenset({"gpus", "prompt-cache-spread"})}
 
 
 @dataclass
@@ -242,7 +252,7 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         if not SET_ENTRY.fullmatch(entry):
             raise ConfigError(f"{entry!r} is not KEY=VALUE (no spaces, the key made of letters, digits, '_', '.', '-').")
         key = entry.split("=", 1)[0].lstrip("-").lower().replace("_", "-")
-        if key in MANAGED_SET_NAMES or (cfg.family == GLIMMER and key == "gpus"):  # gpus: to_flags() sets it from the roles
+        if key in MANAGED_SET_NAMES or key in FAMILY_SET_NAMES.get(cfg.family, ()):
             raise ConfigError(f"{key} is set by the form or the launcher, not in the advanced list.")
     if len(cfg.notes) > MAX_NOTES:
         raise ConfigError(f"Notes are limited to {MAX_NOTES} characters.")
@@ -381,6 +391,14 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # of the install; a launch with other cards leaves it (runner.py apply_cards). One card then fails with "Requested
         # --gpus 2", two run on the helper alone. The engine takes two at most (IMPLEMENTATION.md, section 6).
         flags += ["--set", f"gpus={min(cards_in_use(cfg.gpu_roles), 2)}"]
+    elif cfg.family == DSV41:
+        # Works around two Strata bugs (0.2.40, read in its source). `strata launch` adds --prompt-cache-spread to every
+        # family it does not know as native (runner.py derive_config); this engine stops at an unknown option
+        # (ds4_main.cpp), so without this no start works. And --gpus stays as setup wrote it, like Muse-Glimmer's; here
+        # it is a list of the visible cards, counted from 0 (IMPLEMENTATION.md, section 6).
+        flags += ["--set", "prompt-cache-spread=off"]
+        if cfg.gpu_roles:
+            flags += ["--set", "gpus=" + ",".join(str(i) for i in range(cards_in_use(cfg.gpu_roles)))]
     flags += _family_flags(cfg)
     for entry in cfg.extra_set:
         flags += ["--set", entry]
@@ -513,6 +531,15 @@ class ConfigStore:
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)  # only left after a failure; os.replace moved it otherwise
+
+    def rename(self, name: str, new_name: str) -> None:
+        """Give the settings file another name. Never writes over other settings."""
+        old, new = self.path_of(name), self.path_of(new_name)
+        if not old.is_file():
+            raise ConfigError(f"There are no settings for {name}.")
+        if new.exists() or new.is_symlink():
+            raise ConfigError(f"Settings named {new_name} already exist.")
+        os.rename(old, new)
 
     def delete(self, name: str) -> None:
         path = self.path_of(name)

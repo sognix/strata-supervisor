@@ -232,6 +232,13 @@ class Launcher:
             return None
         return launch.error
 
+    def rename_output(self, name: str, new_name: str) -> None:
+        """The last launch's output goes with a renamed config."""
+        if name != self._active and name in self._outputs:
+            self._outputs[new_name] = self._outputs.pop(name)
+            if self._output_label == name:
+                self._output_label = new_name
+
     def forget_output(self, name: str) -> None:
         """Drop the kept output of a model whose settings were deleted."""
         if name != self._active:
@@ -285,8 +292,9 @@ class Launcher:
             return -1, str(exc)
         return done.returncode, done.stdout if done.stdout.strip() else done.stderr
 
-    def start(self, name: str, model_flags: list[str]) -> None:
-        """Start `strata launch` in the background. Refuses while anything is loaded or busy."""
+    def start(self, name: str, model_flags: list[str], before: Callable[[], None] | None = None) -> None:
+        """Start `strata launch` in the background. Refuses while anything is loaded or busy. `before` runs right before
+        the start, only when it is not refused: nothing uses this config's files then."""
         check_model_name(name)
         with self._lock:
             if self._busy:
@@ -307,6 +315,8 @@ class Launcher:
             # strata launch is Python: into a pipe it would hold its lines back in a buffer, and the download
             # progress would only arrive at the end. Unbuffered, every line reaches the UI at once.
             env["PYTHONUNBUFFERED"] = "1"
+            if before is not None:
+                before()
             self._output = deque(maxlen=OUTPUT_LINES)
             self._outputs[name] = self._output
             self._output_label = name

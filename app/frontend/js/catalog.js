@@ -99,7 +99,7 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 //   flash    Qwen3.8-Flash-Next and its editions: Strata's main engine, everything in the form applies.
 //   own      Qwen3.6-35B-A3B and Ornith (catalog own_path, Strata 0.2.16 and later): an engine path of its own on the
 //            main card only (its engine takes the first visible card, so a helper would take the main card's place).
-//   hy4, inkling, ling32, qwen4, nemochonk, glimmer: families with an engine program and model files of their own (catalog
+//   hy4, inkling, ling32, qwen4, nemochonk, glimmer, dsv41: families with an engine program and model files of their own (catalog
 //            native, Strata 0.2.18 and later). No RAM modes or VRAM reserve; pictures only on or off.
 //
 // Hy4-Flash's drafter is built into the .strata file (DFly2) and on by default. Inkling-2-Mini's is DFlash 2 (Strata
@@ -122,6 +122,9 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
 // itself (model_config.to_flags), and a new config starts on the main card only (startOneCard).
 //
+// DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): .gguf files on strata-dsv41, split over every card that is on. Strata 0.2.40's
+// launch passes neither a thinking effort nor parallel requests to it, so the form offers none (model_config.py).
+//
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
 export const FLASH_KV = [["int8", "int8 (default)"], ["k8v4", "k8v4 (23 % less than int8)"], ["q4_0", "q4_0 (about half of int8)"],
@@ -140,6 +143,8 @@ const GLIMMER_RAM_TEXT = "This model runs on its own engine program and is not m
   + "VRAM reserve. The memory figures on the model page are Strata's own.";
 const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card as helper splits the model over both by "
   + "their memory, for the bigger versions. Two cards are not tested yet and answer one request at a time.";
+const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
+  + "figures count every card as big as the biggest one.";
 const NEMOCHONK_CARD_TEXT = "Strata uses a second card for this model only on NVIDIA and only when the whole model "
   + "fits in the video memory of both cards; otherwise it runs on the strongest card and keeps the rest in RAM. "
   + "Strata decides which card computes, not the main role.";
@@ -268,13 +273,20 @@ ENGINES.glimmer = {
     hint: "a small model that drafts several words per step; the answer stays the same · fetched once (1.6 GB) when it is "
       + "on · Strata keeps the last choice for a downloaded model: after off, choose on to get it back" },
   readerChoice: true,
-  // Strata 0.2.38: the AMD engine loads the reader into RAM whatever --vision-mode says (glimmer_hip_engine.cu)
-  pictureHint: (row) => (row && row.native_fit && row.native_fit.backend === "hip"
-    ? "on downloads the picture reader file with the model (2.1 GB) · on AMD cards Strata reads pictures on the CPU, about "
-      + "2 GB of RAM, whatever place is chosen"
-    : "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
-      + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
-      + "RAM · Strata keeps the last place for a downloaded model"),
+  // the AMD engine honours the place too since Strata 0.2.39 (glimmer_hip_engine.cu; before: always RAM)
+  pictureHint: () => "on downloads the picture reader file with the model (2.1 GB) and lets Strata place it: on a card of "
+    + "24 GB and more on the card, else on the CPU · on the card: faster pictures, about 2 GB of VRAM · on the CPU: about 2 GB of "
+    + "RAM · Strata keeps the last place for a downloaded model",
+};
+
+ENGINES.dsv41 = {
+  ...NATIVE, id: "dsv41", parallelMax: 1, cardsNote: DSV41_CARD_TEXT,
+  drafter: { ...NATIVE.drafter, label: "Drafter (DSpark-3)", auto: "Strata's choice (on)", overviewAuto: "Strata's choice (on)",
+    hint: "a small model that drafts several words per step; the answer stays the same · its file (8.5 GB) is downloaded "
+      + "with the model, also with off" },
+  // dsv41_family.vision_device: the card from 23.5 GiB, else the CPU; `strata launch` has no working gpu|cpu for it
+  pictureHint: () => "on downloads the picture reader file with the model (0.5 GB); Strata places it: on a card of 24 GB "
+    + "and more on the card, else on the CPU",
 };
 
 export const nativeKind = (row) => (row && row.native) || null;
@@ -380,6 +392,7 @@ export function groupOf(row) {
 
 /** The plain name of a version, or its own name when it has none. */
 export function plainLabel(row) {
+  if (row.family === "deepseek41") return (row.model || "").replace(/^GSQ-RCO-/, "GSQ-RCO · ");
   if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
     const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
     return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;

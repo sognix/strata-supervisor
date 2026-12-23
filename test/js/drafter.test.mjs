@@ -31,6 +31,9 @@ test("Muse-Glimmer's fixed word off does not say its drafter is off", () => {
   assert.equal(draftingWord(glimmer, "", true), "");
   assert.equal(draftingWord(glimmer, "", false), "");
   assert.equal(draftingWord(glimmer, "off", false), "off");
+  const deepseek = { model: "deepseek-v4.1-flash-gsq-rco-iq1_s", drafting: "off" };
+  assert.equal(draftingWord(deepseek, "", false), "");
+  assert.equal(draftingWord(deepseek, "off", false), "off");
   assert.equal(draftingWord({ model: "Inkling-2-Mini", drafting: "off" }, "", false), "off");
   assert.equal(draftingWord({ model: "x", drafting: "dflash2" }, "", true), "dflash2");
   assert.equal(draftingWord({ model: "x", drafting: null }, "", false), null);

@@ -29,7 +29,7 @@ FRONTEND = Path(__file__).resolve().parents[3] / "frontend"
 
 MAX_REQUEST_BODY = 256 * 1024
 
-NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete))?")
+NAME_ROUTE = re.compile(r"/api/models/([^/]+)(?:/(load|plan|delete|rename))?")
 
 LOG_ROUTE = re.compile(r"/api/logs/([^/]+)")
 # The page's modules (app/frontend/js): lowercase names and folders only, so no "..", no hidden file, nothing but .js.
@@ -241,6 +241,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, app.save(name, body))
             elif action == "delete":
                 self._send_json(200, app.delete(name))
+            elif action == "rename":
+                self._send_json(200, app.rename(name, body))
             elif action == "plan":
                 self._send_json(200, app.plan(name, body.get("config")))
             elif action == "load":
