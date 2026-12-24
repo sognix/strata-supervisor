@@ -3,6 +3,16 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.8] - 2026-12-24
+
+Built on Strata `0.2.41`.
+
+- [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 could run more than one request at a time.
+- [BUG] Fixed an issue where the dashboard Queue tile showed no running request while a model that answers one request at a time was reading or generating.
+- [NEW] Kujirachan CHiPS builds of Muse-Glimmer and NemoChonk can now be added, configured, and run.
+- [NEW] Muse-Glimmer and NemoChonk version names show Kujirachan CHiPS builds.
+- [NEW] Queue help text now says the tile shows both running and waiting requests.
+
 ## [v1.1.7] - 2026-12-23
 
 Built on Strata `0.2.40`.
