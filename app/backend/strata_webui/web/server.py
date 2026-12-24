@@ -138,13 +138,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             if path in ("/", "/index.html"):
-                self._send(200, (FRONTEND / "index.html").read_bytes(), "text/html; charset=utf-8")
+                page = (FRONTEND / "index.html").read_bytes()
+                if self.app.test_system:
+                    page = page.replace(b"<body>", b'<body class="test-system">')   # style.css shows the TEST on the logo
+                self._send(200, page, "text/html; charset=utf-8")
             elif JS_ROUTE.fullmatch(path) and (FRONTEND / "js" / path[len("/js/"):]).is_file():
                 self._send(200, (FRONTEND / "js" / path[len("/js/"):]).read_bytes(), "text/javascript; charset=utf-8")
             elif path == "/style.css":
                 self._send(200, (FRONTEND / "style.css").read_bytes(), "text/css; charset=utf-8")
             elif path == "/logo.svg":
-                self._send(200, (FRONTEND / "logo.svg").read_bytes(), "image/svg+xml")
+                logo = "logo-test.svg" if self.app.test_system else "logo.svg"
+                self._send(200, (FRONTEND / logo).read_bytes(), "image/svg+xml")
             elif path == "/api/status":
                 self._send_json(200, self.app.status())
             elif path == "/api/models":

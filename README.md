@@ -150,6 +150,7 @@ and `dev-<flavor>` follow the main branch and are for testing.
 | `PORT` | `8080` | Strata's own API port inside the container; map it only for a separate API port |
 | `API_KEY` / `API_KEY_FILE` | empty | Inference key, 16 characters or more. Empty: one is made once and kept in `/data/state/api-key` |
 | `ALLOWED_HOSTS` | empty | Host names or IPs the UI answers to, comma separated (not for `/v1`, which Strata checks). Recommended, see [Security](#security) |
+| `TEST_SYSTEM` | empty | `true` marks this container as a test system: a red TEST on the logo and the tab icon |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files written to `/config` |
 
 | Path | Content |

@@ -218,6 +218,22 @@ class WebTest(unittest.TestCase):
         self.assertIn(b"<svg", response.read())
         conn.close()
 
+    def test_test_system(self) -> None:
+        """TEST_SYSTEM=true: the page and its tab icon carry a red TEST, without it nothing differs."""
+        def get(path: str) -> bytes:
+            conn = http.client.HTTPConnection("127.0.0.1", self.report.ui_port, timeout=5)
+            try:
+                conn.request("GET", path)
+                return conn.getresponse().read()
+            finally:
+                conn.close()
+        normal_logo = get("/logo.svg")
+        self.assertNotIn(b'<body class="test-system">', get("/"))
+        self.app.test_system = True
+        self.assertIn(b'<body class="test-system">', get("/"))
+        self.assertNotEqual(get("/logo.svg"), normal_logo)
+        self.assertIn(b"<svg", get("/logo.svg"))
+
     def test_page_modules(self) -> None:
         """The page's modules come from app/frontend/js and nowhere else."""
         def get(path: str) -> tuple[int, str, bytes]:

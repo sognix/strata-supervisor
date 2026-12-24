@@ -85,6 +85,7 @@ def main(paths: Paths | None = None, python_bin: Path = PYTHON_BIN) -> int:
         data_dir=paths.data,
         strata_models_dir=paths.data / "Strata-data" / "models",
         allowed_hosts=server.parse_allowed_hosts(env.get("ALLOWED_HOSTS", "")),
+        test_system=env.get("TEST_SYSTEM", "").strip().lower() == "true",
         config_dir=paths.config,
         owner=owner,
     )

@@ -124,6 +124,7 @@ class AppState:
     python_bin: Path
     engine_log_dir: Path                          # Strata's launch folder: <name>.json, .choices.json, .engine.log
     allowed_hosts: frozenset[str] = frozenset()
+    test_system: bool = False                     # TEST_SYSTEM=true: the page shows a red TEST on its logo
     cgroup_dir: Path = Path("/sys/fs/cgroup")
     meminfo: Path = Path("/proc/meminfo")
     models_root: Path = Path("/models")           # "Own GGUF files" in the template, mounted read-only
