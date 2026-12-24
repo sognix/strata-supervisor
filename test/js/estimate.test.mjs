@@ -220,6 +220,12 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   assert.equal(versionLabel(gl), "GSQ-RCO · IQ3_S");
   assert.equal(versionLabel(row("NVFP4")), "Unsloth · NVFP4");
   assert.equal(versionLabel(row("INT4-Q4_K")), "Meta · INT4-Q4_K");
+  // Kujirachan's builds (Strata 0.2.41), named like Strata's app; NemoChonk's plain builds keep their names
+  assert.equal(versionLabel(row("GSQ-RCO-CHiPS-IQ3_S")), "Kujirachan CHiPS · GSQ-RCO IQ3_S");
+  assert.equal(versionLabel(row("CHiPS-NVFP4")), "Kujirachan CHiPS · NVFP4");
+  const nemo = (model) => versionLabel({ family: "nemochonk", family_title: "NemoChonk-Nano-95B-A7B", model, native: "nemochonk" });
+  assert.equal(nemo("CHiPS-Compact"), "Kujirachan CHiPS · Compact");
+  assert.equal(nemo("Ultra"), "Ultra");
   // the shared picture reader has "Q8_0" in its name: it does not make the Q8_0 build "on disk"
   assert.deepEqual(ownFileNames(row("Q8_0")), ["Muse-Glimmer-1.5-30B-Q8_0.gguf"]);
   const verdict = (extra) => {

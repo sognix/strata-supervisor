@@ -330,13 +330,14 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
 A model on an engine program of its own (Strata 0.2.35). Strata offers it only where an engine for your card ships:
 in this image NVIDIA cards (`cuda13`, `cuda12`) and AMD RX 7000 and RX 6000 (`rocm-gfx110x`); not on RX 9000 / R9700
 and Strix Halo under Linux yet. Like the other models with an engine of their own it has no RAM modes and no VRAM
-reserve, and both builds are in one folder (`/data/Strata-data/models/nemochonk`).
+reserve, and all its builds are in one folder (`/data/Strata-data/models/nemochonk`).
 
-- **Builds:** `Ultra` (about 51 GB, closest to the full model) and `Compact` (about 38 GB). The picture reader
+- **Builds:** `Ultra` (about 51 GB, closest to the full model) and `Compact` (about 38 GB), and since
+  Strata 0.2.41 Kujirachan's `CHiPS-Ultra` and `CHiPS-Compact` in the same sizes (fewer refusals). The picture reader
   (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 40 GB, else on the
   card; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
   the experts get about 4 GB less VRAM; on the CPU it takes about 2 GB of RAM. A
-  folder `tokenizer` (about 55 MB) belongs to both builds. Context up to 1M (`128k` is Strata's default). It answers
+  folder `tokenizer` (about 55 MB) belongs to all builds. Context up to 1M (`128k` is Strata's default). It answers
   one request at a time.
 - **Drafter (DMTP5):** a 1.1 GB file that drafts several words per step; the answer stays the same. Since Strata
   0.2.36 it is on by default on the cards that draft with it (for example RTX 3090 and 4090, RTX 5060 Ti 16 GB and
@@ -365,7 +366,9 @@ it fits, and there are no RAM modes and no VRAM reserve. All its builds are in o
 
 - **Builds:** ISTA-DASLab's `GSQ-RCO-IQ2_XS` (11.0 GB), `-IQ2_S` (11.8 GB), `-IQ3_XXS` (12.6 GB) and `-IQ3_S` (13.4 GB);
   Unsloth's `NVFP4` (16.4 GB), `UD-Q4_K_XL` and `UD-IQ4_XS` (15.7 GB), `UD-Q5_K_XL` (21.8 GB), `UD-Q6_K_XL` (26.2 GB),
-  `Q8_0` (29.6 GB) and `BF16` (55.7 GB); Meta's `INT4-Q4_K` (15.7 GB). Strata recommends `GSQ-RCO-IQ2_XS` for 12 GB
+  `Q8_0` (29.6 GB) and `BF16` (55.7 GB); Meta's `INT4-Q4_K` (15.7 GB); since Strata 0.2.41 Kujirachan's
+  CHiPS versions of the ISTA-DASLab and Unsloth builds in the same sizes (`GSQ-RCO-CHiPS-…`, `CHiPS-…`; fewer refusals).
+  Strata recommends `GSQ-RCO-IQ2_XS` for 12 GB
   cards, `GSQ-RCO-IQ3_XXS` for 16 GB, `GSQ-RCO-IQ3_S` for 24 GB and `UD-Q6_K_XL` from 30 GB. The drafter (1.6 GB) and
   the picture reader (2.1 GB) come on top. The badge "partly on CPU" in the list means the build does not fit on the
   biggest card alone.
@@ -400,8 +403,8 @@ what fits in neither is read from the SSD while the model answers. Strata asks f
   file is downloaded all the same.
 - **Pictures:** with **on** Strata reads them on the card from 24 GB of VRAM, else on the CPU.
 - **Cards:** the model is split over every card that is on. Several cards are not tested yet.
-- **Not offered:** thinking effort, KV format and parallel requests. Strata 0.2.40 does not pass effort and parallel
-  requests on to this model's engine, and the engine has no choice of KV format. It thinks with Strata's default (high); a
+- **Not offered:** thinking effort, KV format and parallel requests. Strata does not pass the effort on to this
+  model's engine and plans its memory for one request at a time, and the engine has no choice of KV format. It thinks with Strata's default (high); a
   request to the API can ask for another level.
 
 ## 7. Loading, unloading, switching

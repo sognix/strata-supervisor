@@ -83,8 +83,9 @@ READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # builds on the main engine, NVIDIA since Strata 0.2.32, AMD since 0.2.34, which dropped strata-q4-lite; the form takes it
 # from the catalog row's parallel_max; for the GGUF builds Strata warns and runs one at a time); NemoChonk-Nano-95B-A7B
 # one (Strata 0.2.35, nemochonk_family.PARALLEL_MAX); Muse-Glimmer 1.5 30B up to 64 (glimmer_family.PARALLEL_MAX), but
-# only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one, because
-# `strata launch` (0.2.40) does not pass --parallel on to its engine; the others up to 8.
+# only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one:
+# its engine takes up to 8 since Strata 0.2.41 (dsv41_family.PARALLEL_MAX), but setup still plans the memory for one
+# (runner.py setup_args), so the form offers none; the others up to 8.
 MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64, DSV41: 1}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
@@ -94,7 +95,7 @@ MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 
 # (Strata 0.2.35): --effort (off/low/high/xhigh; Strata turns xhigh into the model's "max", nemochonk_family.REASONING_ALIASES).
 # Its --tier is left out: Strata's .strata builds plan the tiers themselves and the launch does not pass it to the engine.
 # Muse-Glimmer 1.5 30B (Strata 0.2.38): --effort low|medium|high|xhigh; Strata reads "off" as low, so it is not offered.
-# DeepSeek-V4.1-Flash-1214 (0.2.40): none; `strata launch` takes --effort but does not pass it on for this family.
+# DeepSeek-V4.1-Flash-1214 (0.2.41): none; `strata launch` takes --effort but does not pass it on for this family.
 # An option can belong to several families (effort). The drafter (--drafting) is offered to two families, so it has its
 # own table below.
 THINKING_MODES = ("", "on", "off")
@@ -137,7 +138,7 @@ MANAGED_SET_NAMES = frozenset({
     "host", "port", "parallel", "gpu", "gpu-roles", "api-key", "vision", "mtp", "kv", "max-context",
 })
 # The same for one family: to_flags() sets these itself.
-FAMILY_SET_NAMES = {GLIMMER: frozenset({"gpus"}), DSV41: frozenset({"gpus", "prompt-cache-spread"})}
+FAMILY_SET_NAMES = {GLIMMER: frozenset({"gpus"}), DSV41: frozenset({"gpus"})}
 
 
 @dataclass
@@ -369,6 +370,10 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         flags += ["--parallel", str(cfg.parallel)]
     elif cfg.family == GLIMMER:
         flags += ["--parallel", "1"]  # Strata's default (DEFAULT_PARALLEL); without the flag the last number stays, as with --kv
+    elif cfg.family == DSV41:
+        # without the flag `strata launch` fills in a number by the card's VRAM (settings.py fit_parallel: 3 on 24 GB),
+        # and since Strata 0.2.41 this engine takes it
+        flags += ["--parallel", "1"]
     if cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
@@ -392,11 +397,8 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # --gpus 2", two run on the helper alone. The engine takes two at most (IMPLEMENTATION.md, section 6).
         flags += ["--set", f"gpus={min(cards_in_use(cfg.gpu_roles), 2)}"]
     elif cfg.family == DSV41:
-        # Works around two Strata bugs (0.2.40, read in its source). `strata launch` adds --prompt-cache-spread to every
-        # family it does not know as native (runner.py derive_config); this engine stops at an unknown option
-        # (ds4_main.cpp), so without this no start works. And --gpus stays as setup wrote it, like Muse-Glimmer's; here
+        # Works around a Strata bug (0.2.40, read in its source): --gpus stays as setup wrote it, like Muse-Glimmer's; here
         # it is a list of the visible cards, counted from 0 (IMPLEMENTATION.md, section 6).
-        flags += ["--set", "prompt-cache-spread=off"]
         if cfg.gpu_roles:
             flags += ["--set", "gpus=" + ",".join(str(i) for i in range(cards_in_use(cfg.gpu_roles)))]
     flags += _family_flags(cfg)

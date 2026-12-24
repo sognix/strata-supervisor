@@ -216,8 +216,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
   it answers one request at a time. Two cards are not tested yet.
 - DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and
-  Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata 0.2.40
-  does not pass them on for this model. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
+  Strata asks for a card with 12 GB and 64 GB of RAM. Thinking effort and parallel requests are not offered: Strata
+  does not pass the effort on for this model and plans its memory for one request. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
   with 45 GB of RAM and the files on a USB SSD).
 - Hy4-Flash's GGUF builds (NVIDIA only) cannot be downloaded by Strata's launch. Download them by hand and use
   them as your own GGUF folder.

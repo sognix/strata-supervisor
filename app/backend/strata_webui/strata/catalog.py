@@ -226,6 +226,13 @@ def build_files(kind, model):
             return [family_module(kind).build_file(model)]
         except Exception:
             return []
+    # NemoChonk-Nano-95B-A7B: Kujirachan's builds (Strata 0.2.41) are stored as "...-CHiPS-Abliterated-Compact.strata"
+    # for the build "CHiPS-Compact".
+    if kind == "nemochonk":
+        try:
+            return [family_module(kind).build_file(model)]
+        except Exception:
+            return []
     # DeepSeek-V4.1-Flash-1214 (0.2.39): the five shards.
     if kind == "dsv41":
         try:
