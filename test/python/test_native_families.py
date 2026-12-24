@@ -501,23 +501,24 @@ class GlimmerTest(unittest.TestCase):
 
 
 class DeepSeekTest(unittest.TestCase):
-    """DeepSeek-V4.1-Flash-1214 (Strata 0.2.40): `strata launch` knows the family only in part, so the engine option it
-    adds is taken out again and the cards are said (IMPLEMENTATION.md, section 6)."""
+    """DeepSeek-V4.1-Flash-1214 (Strata 0.2.41): `strata launch` knows the family only in part, so the cards and the
+    one request at a time are said (IMPLEMENTATION.md, section 6)."""
 
     def test_flags(self) -> None:
         flags = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", context="32k", kv="int8", vision="on", mtp="off",
                                 gpu_roles="0=helper,1=main,2=off", ram_mode="budget", ram_budget_gib=20, vram_reserve_mib=512))
         self.assertEqual(flags, ["--model", "GSQ-RCO-IQ1_S", "--family", "deepseek41", "--context", "32k", "--vision", "on",
-                                 "--drafting", "off", "--gpu-roles", "0=helper,1=main,2=off",
-                                 "--set", "prompt-cache-spread=off", "--set", "gpus=0,1"])
+                                 "--drafting", "off", "--parallel", "1", "--gpu-roles", "0=helper,1=main,2=off",
+                                 "--set", "gpus=0,1"])
         plain = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41"))
-        self.assertEqual([plain[i + 1] for i, f in enumerate(plain) if f == "--set"], ["prompt-cache-spread=off"])
+        self.assertNotIn("--set", plain)
+        for asked in (0, 1):  # 0 must not leave the number to Strata: it would take 3 on a 24 GB card
+            one = mc.to_flags(cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", parallel=asked))
+            self.assertEqual([one[i + 1] for i, f in enumerate(one) if f == "--parallel"], ["1"])
         self.assertNotIn("--drafting", plain)
-        self.assertNotIn("prompt-cache-spread=off", mc.to_flags(cfg(model="Q8_0", family="glimmer")))
 
     def test_values(self) -> None:
-        for bad in ({"effort": "high"}, {"parallel": 2}, {"vision": "gpu"}, {"kv": "q8_0"}, {"extra_set": ["gpus=0"]},
-                    {"extra_set": ["prompt-cache-spread="]}):
+        for bad in ({"effort": "high"}, {"parallel": 2}, {"vision": "gpu"}, {"kv": "q8_0"}, {"extra_set": ["gpus=0"]}):
             with self.assertRaises(mc.ConfigError, msg=str(bad)):
                 cfg(model="GSQ-RCO-IQ1_S", family="deepseek41", **bad)
 
@@ -554,7 +555,7 @@ class _Strata:
                 {"model": "UkisAI-GSQ-RCO-IQ2_S", "qwen4": {"backend": "hip", "dflash2_ready": False,
                                                           "dflash2_note": "DFlash2 isn't on this AMD card yet."}},
                 {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
-            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"},
+            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"}, {"model": "CHiPS-Compact"},
                 {"model": "Compact", "nemochonk": {"placement": {"vram_gb": 22.5, "ram_gb": 14.0, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}}]},
             {"family": "glimmer", "title": "Meta Muse-Glimmer 1.5 30B", "sizes": [
                 {"model": "Q8_0", "glimmer": {"cards": 2, "backend": "cuda", "mode": "resident", "dflash": True}},
@@ -691,17 +692,21 @@ def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
 
-# strata_control/nemochonk_family.py of Strata 0.2.35 (shortened)
+# strata_control/nemochonk_family.py of Strata 0.2.41 (shortened)
 FAKE_NEMOCHONK = """
 DMTP5_FILE = "NemoChonk-Nano-95B-A7B-DMTP5.strata"
 VISION_FILE = "NemoChonk-Nano-95B-A7B-Vision.strata"
 TOKENIZER_DIR = "tokenizer"
 SERVE_TOKENIZER_DIR = "tokenizer-serve"
-FILES = {"NemoChonk-Nano-95B-A7B-Ultra.strata": (50, "a"), "NemoChonk-Nano-95B-A7B-Compact.strata": (38, "b"),
+MODEL_FILES = {"Ultra": "NemoChonk-Nano-95B-A7B-Ultra.strata", "Compact": "NemoChonk-Nano-95B-A7B-Compact.strata",
+               "CHiPS-Compact": "NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata"}
+FILES = {MODEL_FILES["Ultra"]: (50, "a"), MODEL_FILES["Compact"]: (38, "b"), MODEL_FILES["CHiPS-Compact"]: (38, "e"),
          DMTP5_FILE: (1, "c"), VISION_FILE: (2, "d")}
 DEFAULT_DMTP5 = False
+def build_file(build="Ultra"):
+    return MODEL_FILES[build]
 def files_of(build=None, vision=True, dmtp5=DEFAULT_DMTP5):
-    return ["NemoChonk-Nano-95B-A7B-%s.strata" % (build or "Ultra")] + ([VISION_FILE] if vision else []) + ([DMTP5_FILE] if dmtp5 else [])
+    return [build_file(build or "Ultra")] + ([VISION_FILE] if vision else []) + ([DMTP5_FILE] if dmtp5 else [])
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
@@ -875,6 +880,9 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual((nc["Compact"]["native"], nc["Compact"]["folder"], nc["Compact"]["own_path"]), ("nemochonk", "nemochonk", False))
         self.assertEqual([(f["name"], f["bytes"]) for f in nc["Compact"]["files"]],
                          [("NemoChonk-Nano-95B-A7B-Compact.strata", 38), ("NemoChonk-Nano-95B-A7B-Vision.strata", 2)])
+        # Strata 0.2.41: the file of a CHiPS build does not carry the build's name, so the probe names it
+        self.assertEqual(nc["Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-Compact.strata"])
+        self.assertEqual(nc["CHiPS-Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata"])
         self.assertEqual(nc["Ultra"]["option_files"], {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}})
         self.assertEqual(nc["Ultra"]["shared_dirs"], ["tokenizer", "tokenizer-serve"])
         # Strata 0.2.36: the drafter's default and whether the card drafts at all, asked with this computer's cards

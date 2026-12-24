@@ -122,8 +122,8 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // by their memory; with two its engine takes one request at a time. The supervisor tells the engine the number of cards
 // itself (model_config.to_flags), and a new config starts on the main card only (startOneCard).
 //
-// DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): .gguf files on strata-dsv41, split over every card that is on. Strata 0.2.40's
-// launch passes neither a thinking effort nor parallel requests to it, so the form offers none (model_config.py).
+// DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): .gguf files on strata-dsv41, split over every card that is on. Strata's launch
+// passes no thinking effort to it, and its setup plans the memory for one request, so the form offers neither (model_config.py).
 //
 // KV formats (model_config.KV_FORMATS, OWN_KV_FORMATS): [value, label], "" = Strata's default (no --kv); null = none.
 
@@ -393,6 +393,9 @@ export function groupOf(row) {
 /** The plain name of a version, or its own name when it has none. */
 export function plainLabel(row) {
   if (row.family === "deepseek41") return (row.model || "").replace(/^GSQ-RCO-/, "GSQ-RCO · ");
+  // Kujirachan's builds of Muse-Glimmer and NemoChonk (Strata 0.2.41), named like the app
+  const chips = /^(GSQ-RCO-)?CHiPS-(.+)$/i.exec(row.model || "");
+  if (chips && ["glimmer", "nemochonk"].includes(row.family)) return `Kujirachan CHiPS · ${chips[1] ? "GSQ-RCO " : ""}${chips[2]}`;
   if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
     const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
     return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;
