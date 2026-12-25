@@ -227,7 +227,7 @@ def build_files(kind, model):
         except Exception:
             return []
     # NemoChonk-Nano-95B-A7B: Kujirachan's builds (Strata 0.2.41) are stored as "...-CHiPS-Abliterated-Compact.strata"
-    # for the build "CHiPS-Compact".
+    # for the build "CHiPS-Compact", ISTA-DASLab's (0.2.42) as "...-Preview-GSQ-RCO-IQ3_S.gguf" for "GSQ-RCO-IQ3_S".
     if kind == "nemochonk":
         try:
             return [family_module(kind).build_file(model)]
@@ -324,7 +324,29 @@ def one_card_fit(kind, model, nfit):
         return glimmer_fit.fit_row(model, vram, float(comp.ram_gb), gpus=1, backend=nfit.get("backend") or "cuda")
     except Exception:
         return nfit
+def nemochonk_one_card_fit(model, nfit):
+    # NemoChonk-Nano-95B-A7B: Strata's fit row plans two cards, but its engine runs on one (Strata 0.2.42) and a new
+    # config starts on one, so the same planner is asked again for the biggest card alone. ram_full_gb: that plan counts
+    # only the experts the card does not hold, while the engine keeps a copy of every expert in RAM as far as there is
+    # room (log "pinned RAM", 0.2.35 to 0.2.42); with the embeddings and the picture reader on the CPU. In GiB; not set
+    # where the card holds all experts and on unified memory. Strata's own row when something fails.
+    if not isinstance(nfit, dict):
+        return nfit
+    try:
+        if (nfit.get("cards") or 1) > 1:
+            gpus = cat.strata.engine_gpus(hw)
+            big = max(gpus, key=lambda g: float(g.get("vram_gb") or 0.0))
+            nfit = cat.strata.nemochonk_fit_row(model, hw.get("ram_gb"), [big], ram_available_gib=hw.get("ram_available_gb")) or nfit
+        if nfit.get("tier") not in ("B", "C") or nfit.get("unified") or nfit.get("mac") or nfit.get("no_card"):
+            return nfit
+        from strata_control import nemochonk_fit
+        full = nemochonk_fit.experts_gib(model) + nemochonk_fit.embd_ram_gib(model) + float(nfit.get("vision_ram_gib") or 0.0)
+        return {**nfit, "ram_full_gb": round(full, 2)}
+    except Exception:
+        return nfit
 def own_fit(kind, model, nfit):
+    if kind == "nemochonk":
+        return nemochonk_one_card_fit(model, nfit)
     # DeepSeek-V4.1-Flash-1214 (Strata 0.2.40): model_table() works out the fit row but leaves it out of its answer
     # (strata_mcp.py), so Strata's planner is asked directly, with the same figures model_table() uses.
     if kind != "dsv41" or isinstance(nfit, dict):

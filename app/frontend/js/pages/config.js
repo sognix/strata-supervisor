@@ -164,7 +164,7 @@ function nativeMemory(est, m, measured, engine) {
   const what = est.wholeModel ? "Model" : "Experts";
   const rows = [
     [`${what} on the card`, `≈ ${gib(est.onCards)}`, typeof m.native_vram_cap_gib === "number" ? cap(m.native_vram_cap_gib) : seen(m.vram_experts_gib) || "—"],
-    [`${what} in RAM`, `≈ ${gib(est.inRam)}`, ramNow],
+    [`${what} in RAM`, est.ramFull ? `≈ ${gib(est.inRam)} to ${gib(est.ramFull)}` : `≈ ${gib(est.inRam)}`, ramNow],
     ["Read from the SSD", est.ssd > 0 ? `≈ ${gib(est.ssd)}` : est.ssdMode ? "a part" : "nothing", ssdNow]];
   const text = (est.wholeModel && engine.id === "qwen4"
     ? `What Strata plans for the whole build on this computer (weights, PLE table, context cache), at a context of ${est.contextText}, `
@@ -174,6 +174,10 @@ function nativeMemory(est, m, measured, engine) {
       + "What does not fit on the card is computed by the CPU from RAM: slower. "
     : engine.id === "dsv41"
     ? `What Strata plans for this build on this computer (weights, experts, picture reader), at a context of ${est.contextText}. `
+    : engine.id === "nemochonk"
+    ? "What Strata plans for the whole build on one card, the biggest (weights, experts, context cache, picture reader), "
+      + `at a context of ${est.contextText}. `
+      + (est.ramFull ? "RAM: the least it needs, and what the engine takes when it is free, a copy of every expert. " : "")
     : est.wholeModel
     ? `What Strata plans for the whole build on this computer (weights, experts, context cache, picture reader), at a context of ${est.contextText}. `
     : `Where Strata places this build's experts on this computer, at a context of ${est.contextText} `

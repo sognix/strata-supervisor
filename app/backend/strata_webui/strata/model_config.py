@@ -29,8 +29,8 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): bf16 (its default), q8_0, q4_0 (nemochonk_family.KV_FORMATS), for the community GGUF engine only,
-# which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); Strata's own .strata builds plan their cache themselves
-# and the launch drops --kv for them (runner.py apply_nemochonk_choices), so the form offers none. Muse-Glimmer 1.5 30B
+# which Strata 0.2.36 no longer runs (GGUF_UNSUPPORTED_WORDS); the builds Strata offers (.strata, since 0.2.42 also
+# ISTA-DASLab's GSQ-RCO GGUF) run on ncx, which plans its cache itself, so the form offers none. Muse-Glimmer 1.5 30B
 # (Strata 0.2.38): glimmer_family.KV_FORMATS; its default "auto" follows the card and is always passed (to_flags).
 # DeepSeek-V4.1-Flash-1214 (Strata 0.2.39): none, its engine has no --kv.
 OWN_KV_FORMATS = {
@@ -93,7 +93,7 @@ MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 
 # --expert-skip, --cpu-coexec. Qwen4-35B-A3B: --effort, --ple, --loop (--ple default|bf16 since 0.2.32 for the K-quant
 # builds and GSQ-RCO-IQ3_S, qwen4_family.gguf_ple_options; q4|q8 for the .strata builds). NemoChonk-Nano-95B-A7B
 # (Strata 0.2.35): --effort (off/low/high/xhigh; Strata turns xhigh into the model's "max", nemochonk_family.REASONING_ALIASES).
-# Its --tier is left out: Strata's .strata builds plan the tiers themselves and the launch does not pass it to the engine.
+# Its --tier is left out: the engine (ncx) plans the tiers itself, for the .strata and the GSQ-RCO GGUF builds.
 # Muse-Glimmer 1.5 30B (Strata 0.2.38): --effort low|medium|high|xhigh; Strata reads "off" as low, so it is not offered.
 # DeepSeek-V4.1-Flash-1214 (0.2.41): none; `strata launch` takes --effort but does not pass it on for this family.
 # An option can belong to several families (effort). The drafter (--drafting) is offered to two families, so it has its

@@ -167,6 +167,7 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
     option_files: { dmtp5: { name: "NemoChonk-Nano-95B-A7B-DMTP5.strata", bytes: 1e9 } } };
   const engine = engineOf(nc);
   assert.equal(engine.id, "nemochonk");
+  assert.equal(engine.startOneCard, true);  // Strata 0.2.42 does not use the second card
   assert.equal(engine.oneCard, false);
   assert.equal(engine.cardLimit("cuda"), 2);
   assert.equal(maxParallel(nc), 1);
@@ -187,6 +188,16 @@ test("NemoChonk-Nano-95B-A7B: two cards, one request, the DMTP5 drafter by hand 
   assert.equal(downloadGb(drafts, { vision: "on", mtp: "off" }), 40);
   assert.equal(downloadGb({ ...nc, dmtp5_default: false, dmtp5_possible: false }, { vision: "on", mtp: "on" }), 40);
   assert.equal(nemochonkDrafts(drafts, { mtp: "" }), true);
+  // the plan's RAM is the least; the engine takes a copy of every expert when there is room (probe field ram_full_gb)
+  const cfg = { family: "nemochonk", model: "Compact", context: "32k", gpu_roles: "0=main" };
+  const fitWith = (extra) => {
+    state.models = { configs: [], catalog: { rows: [{ ...nc, native_fit: { ...nc.native_fit, ...extra } }] } };
+    state.status = { gpus: [], limits: { ram_bytes: 30 * GIB, swap_bytes: 0, ram_from: "container" }, model: {} };
+    return fitOf(cfg);
+  };
+  assert.equal(fitWith({ ram_full_gb: 25.7 }).level, "ok");
+  assert.match(fitWith({ ram_full_gb: 25.7 }).text, /at least 14(\.0)? GiB in RAM \(the engine takes up to 25\.7 GiB/);
+  assert.doesNotMatch(fitWith({}).text, /at least/);
   assert.equal(nemochonkDrafts(nc, { mtp: "" }), false);
   // an installed build: its DMTP5 file on disk decides (set up by Strata 0.2.35: none, so it starts without it)
   assert.deepEqual(drafterFact({ ...drafts, installed: true, dmtp5_on_disk: false }, ""),
@@ -226,6 +237,7 @@ test("Muse-Glimmer 1.5 30B: one card or two, its files, names and verdicts (Stra
   const nemo = (model) => versionLabel({ family: "nemochonk", family_title: "NemoChonk-Nano-95B-A7B", model, native: "nemochonk" });
   assert.equal(nemo("CHiPS-Compact"), "Kujirachan CHiPS · Compact");
   assert.equal(nemo("Ultra"), "Ultra");
+  assert.equal(nemo("GSQ-RCO-IQ3_S"), "GSQ-RCO · IQ3_S");  // ISTA-DASLab's GGUF builds (Strata 0.2.42)
   // the shared picture reader has "Q8_0" in its name: it does not make the Q8_0 build "on disk"
   assert.deepEqual(ownFileNames(row("Q8_0")), ["Muse-Glimmer-1.5-30B-Q8_0.gguf"]);
   const verdict = (extra) => {
