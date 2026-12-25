@@ -61,6 +61,15 @@ def _number(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def _drafter_on(engine: object) -> bool | None:
+    """Whether NemoChonk's engine says it drafts (`engine.nemochonk.drafting.on`, from its INFO line mtp=0|1); None for
+    every other engine. Strata's word `engine.drafting` is always "off" for this family (seen in 0.2.42)."""
+    for key in ("nemochonk", "drafting"):
+        engine = engine.get(key) if isinstance(engine, dict) else None
+    on = engine.get("on") if isinstance(engine, dict) else None
+    return on if isinstance(on, bool) else None
+
+
 def summary(data: dict) -> dict:
     """The part of /metrics the live card shows, plus how much of the context is in use.
 
@@ -78,7 +87,7 @@ def summary(data: dict) -> dict:
     else:
         used = 0
     return {
-        "engine": _pick(data.get("engine"), ENGINE_KEYS),
+        "engine": {**_pick(data.get("engine"), ENGINE_KEYS), "drafter_on": _drafter_on(data.get("engine"))},
         "live": live,
         "last": last,
         "totals": _pick(data.get("totals"), TOTAL_KEYS),

@@ -20,7 +20,7 @@ from ..host.gpus import GpuSource
 from ..host.startup import Report
 from ..strata import catalog
 from ..strata.engine_report import memory_report
-from ..strata import metrics, model_files, own_models
+from ..strata import launch_notes, metrics, model_files, own_models
 from ..strata import model_config as mc
 from ..strata.launcher import LaunchError, Launcher, profile_of
 from ..strata.placeholder import Placeholder
@@ -707,13 +707,20 @@ class AppState:
         return {"exit_code": code, "plan": None,
                 "text": strata_error(stdout.strip()[-4000:] or f"strata launch --plan ended with exit code {code}.")}
 
+    def _launch_note(self, line: str, family: str) -> str | None:
+        """Our words under a line of `strata launch`; logged once per load, although Strata writes the line twice."""
+        note = launch_notes.explain(line, family, self.strata_models_dir)
+        return supervisor_info(note, "launch-note") if note else None
+
     def load(self, name: str) -> dict:
         if not self.report.can_load:
             raise LaunchError("The start checks failed, so loading is blocked. See the problems at the top.")
         cfg = self.store.load(name)
         self.unload_result = self.unload_error = None
         set_up_again = self._runs_setup_again(cfg)
-        self.launcher.start(name, mc.to_flags(cfg), before=lambda: self._rotate_engine_log(name))
+        maybe(supervisor_info, None, "launch-note")   # a new load logs its note again
+        self.launcher.start(name, mc.to_flags(cfg), before=lambda: self._rotate_engine_log(name),
+                            explain=lambda line: self._launch_note(line, cfg.family))
         self._set_up_again = set_up_again
         self._status_cache.get(fresh=True)
         return {"loading": name}

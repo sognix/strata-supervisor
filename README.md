@@ -212,8 +212,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 - Ling-3.2-Air and Qwen4-35B-A3B (Strata 0.2.25 and 0.2.26) run on engines of their own, on one card. Their own
   settings (thinking, memory tier, PLE table, Loop, …) are in the form; the expert ones under Advanced.
 - NemoChonk-Nano-95B-A7B (Strata 0.2.35) runs on an engine of its own. Strata offers it on NVIDIA and on AMD
-  RX 7000 / RX 6000. A second card is used only on NVIDIA and only when the whole model fits in both cards' video
-  memory (Strata 0.2.36); otherwise it runs on one card plus RAM. Two cards are not tested yet.
+  RX 7000 / RX 6000, since Strata 0.2.42 also on RX 9000 and Strix Halo (not tested). It runs on
+  one card plus RAM: in our test with two NVIDIA cards Strata 0.2.42 did not use the second one.
 - Meta Muse-Glimmer 1.5 30B (Strata 0.2.38) runs on an engine of its own, on one card or split over two. With two cards
   it answers one request at a time. Two cards are not tested yet.
 - DeepSeek-V4.1-Flash-1214 (Strata 0.2.39) runs on an engine of its own. It is a very big download (224 GB and more), and

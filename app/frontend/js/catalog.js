@@ -114,7 +114,9 @@ export const ALL_FAMILY_OPTIONS = Object.values(FAMILY_OPTIONS).flat();
 // NemoChonk-Nano-95B-A7B (Strata 0.2.35): two cards at most (nemochonk_fit.MAX_GPUS; with more it keeps the two with the
 // most VRAM). Since 0.2.36 the second card is used only on NVIDIA and only when every expert fits in the two cards'
 // VRAM (--peer-device has no pool, #10329, #10433); otherwise Strata runs on the strongest card with the rest in RAM
-// (nemochonk_fit.launch_plan) and says so. Strata decides, not the main role. One request at a time. Its drafter is
+// (nemochonk_fit.launch_plan) and says so. Seen with 0.2.42 (3090 + 5060 Ti): the engine gets the wrong number for the
+// second card and runs on one alone, with both on the weaker one; so a new config starts on the main card only
+// (startOneCard). One request at a time. Its drafter is
 // the DMTP5 file (1.1 GB), on by default on the cards that draft with it since 0.2.36 (dmtp5_default). Strata's
 // .strata builds plan the cache and the memory tiers themselves, so no KV format and no tier.
 //
@@ -145,9 +147,8 @@ const GLIMMER_CARD_TEXT = "One card is enough for most versions. A second card a
   + "their memory, for the bigger versions. Two cards are not tested yet and answer one request at a time.";
 const DSV41_CARD_TEXT = "The model is split over all cards that are on. Several cards are not tested yet; Strata's memory "
   + "figures count every card as big as the biggest one.";
-const NEMOCHONK_CARD_TEXT = "Strata uses a second card for this model only on NVIDIA and only when the whole model "
-  + "fits in the video memory of both cards; otherwise it runs on the strongest card and keeps the rest in RAM. "
-  + "Strata decides which card computes, not the main role.";
+const NEMOCHONK_CARD_TEXT = "Use one card for this model, the strongest. In our test (Strata 0.2.42, two NVIDIA cards) "
+  + "Strata did not use a second card: with both on, the model ran on the weaker one alone and kept the rest in RAM.";
 
 // Qwen3.6's engine path has no RAM modes: the engine places the experts itself.
 const OWN_RAM_TEXT = "This model runs on Strata's own engine path: it keeps every expert it can on the main card, and when not "
@@ -242,6 +243,7 @@ export const ENGINES = {
     // "GPU memory for other apps" (Strata 0.2.35, serve/nemochonk_kind.py memory_args): the VRAM reserve, kept free on
     // each card it uses; without it the engine fills the card (only 0.375 GiB margin).
     ...NATIVE, id: "nemochonk", parallelMax: 1, cardLimit: () => 2, cardsNote: NEMOCHONK_CARD_TEXT, reserveEach: true,
+    startOneCard: true,
     ramNote: NEMOCHONK_RAM_TEXT,
     // Strata 0.2.36: the drafter is on by default on the cards that draft with it (probe fields dmtp5_default and
     // dmtp5_possible, nemochonk_fit.default_drafting / drafts_here); a build installed by 0.2.35 has no DMTP5 file
@@ -396,6 +398,7 @@ export function plainLabel(row) {
   // Kujirachan's builds of Muse-Glimmer and NemoChonk (Strata 0.2.41), named like the app
   const chips = /^(GSQ-RCO-)?CHiPS-(.+)$/i.exec(row.model || "");
   if (chips && ["glimmer", "nemochonk"].includes(row.family)) return `Kujirachan CHiPS · ${chips[1] ? "GSQ-RCO " : ""}${chips[2]}`;
+  if (row.family === "nemochonk") return (row.model || "").replace(/^GSQ-RCO-/, "GSQ-RCO · ");  // ISTA-DASLab's GGUF builds (0.2.42)
   if (row.family === "glimmer") {  // who made the build, like the app (glimmer-catalog.ts, v0.2.38); its NVFP4 is Unsloth's
     const [, gsq, rest] = /^(GSQ-RCO-)?(.*)$/.exec(row.model || "");
     return `${gsq ? "GSQ-RCO" : rest === "INT4-Q4_K" ? "Meta" : "Unsloth"} · ${rest}`;

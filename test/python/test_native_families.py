@@ -533,7 +533,11 @@ class _Strata:
                 "qwen4-35b-a3b": {"own_path": True, "qwen4": True}, "nemochonk": {"own_path": True, "nemochonk": True},
                 "glimmer": {"own_path": True, "glimmer": True}, "deepseek41": {"own_path": True, "dsv41": True}}
     def engine_gpus(self, hw):
-        return ["card"]
+        return [{"vram_gb": 16.0}, {"vram_gb": 24.0}]
+    def nemochonk_fit_row(self, build, ram, usable, ram_available_gib=None):
+        tier = "A" if build == "Ultra" else "B"
+        return {"tier": tier, "cards": len(usable), "vision_ram_gib": 1.5, "asked": [build, ram, usable, ram_available_gib],
+                "placement": {"vram_gb": 23.6, "ram_gb": 18.1, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}
     def dsv41_fit_row(self, build, ram, usable):
         return {"mode": "ssd_spill", "asked": [build, ram, usable]}
     def model_table(self, hw):
@@ -555,7 +559,8 @@ class _Strata:
                 {"model": "UkisAI-GSQ-RCO-IQ2_S", "qwen4": {"backend": "hip", "dflash2_ready": False,
                                                           "dflash2_note": "DFlash2 isn't on this AMD card yet."}},
                 {"model": "Balanced", "installed": True}, {"model": "GSQ-RCO-Q4_K_S"}]},
-            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra"}, {"model": "CHiPS-Compact"},
+            {"family": "nemochonk", "title": "Mistral 5 Nano NemoChonk-Nano-95B-A7B", "sizes": [{"model": "Ultra", "nemochonk": {"tier": "B", "cards": 2}}, {"model": "CHiPS-Compact"},
+                {"model": "GSQ-RCO-IQ3_S", "nemochonk": {"tier": "A", "cards": 2, "placement": {"vram_gb": 37.5, "ram_gb": 3.1, "ssd_gb": 0.0}}},
                 {"model": "Compact", "nemochonk": {"placement": {"vram_gb": 22.5, "ram_gb": 14.0, "ssd_gb": 0.0}, "mode": "ram_vram_zero_ssd"}}]},
             {"family": "glimmer", "title": "Meta Muse-Glimmer 1.5 30B", "sizes": [
                 {"model": "Q8_0", "glimmer": {"cards": 2, "backend": "cuda", "mode": "resident", "dflash": True}},
@@ -692,15 +697,17 @@ def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
 
-# strata_control/nemochonk_family.py of Strata 0.2.41 (shortened)
+# strata_control/nemochonk_family.py of Strata 0.2.42 (shortened)
 FAKE_NEMOCHONK = """
 DMTP5_FILE = "NemoChonk-Nano-95B-A7B-DMTP5.strata"
 VISION_FILE = "NemoChonk-Nano-95B-A7B-Vision.strata"
 TOKENIZER_DIR = "tokenizer"
 SERVE_TOKENIZER_DIR = "tokenizer-serve"
 MODEL_FILES = {"Ultra": "NemoChonk-Nano-95B-A7B-Ultra.strata", "Compact": "NemoChonk-Nano-95B-A7B-Compact.strata",
-               "CHiPS-Compact": "NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata"}
+               "CHiPS-Compact": "NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata",
+               "GSQ-RCO-IQ3_S": "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf"}
 FILES = {MODEL_FILES["Ultra"]: (50, "a"), MODEL_FILES["Compact"]: (38, "b"), MODEL_FILES["CHiPS-Compact"]: (38, "e"),
+         MODEL_FILES["GSQ-RCO-IQ3_S"]: (40, "f"),
          DMTP5_FILE: (1, "c"), VISION_FILE: (2, "d")}
 DEFAULT_DMTP5 = False
 def build_file(build="Ultra"):
@@ -717,6 +724,10 @@ def default_drafting(build, gpus, ram_gib, *, backend="cuda", unified=False, vis
     return build == "Compact" and backend == "hip" and gpus[0]["vram_gb"] == 24.0 and ram_gib == 64.0 and not unified
 def drafts_here(backend, card=None, unified=False):
     return backend == "hip" and card["name"] == "Radeon RX 7900 XTX"
+def experts_gib(build):
+    return 33.0
+def embd_ram_gib(build=None):
+    return 1.5
 """
 
 # strata_control/glimmer_family.py and glimmer_fit.py of Strata 0.2.38 (shortened)
@@ -883,6 +894,19 @@ class ProbeTest(unittest.TestCase):
         # Strata 0.2.41: the file of a CHiPS build does not carry the build's name, so the probe names it
         self.assertEqual(nc["Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-Compact.strata"])
         self.assertEqual(nc["CHiPS-Compact"]["build_files"], ["NemoChonk-Nano-95B-A7B-CHiPS-Abliterated-Compact.strata"])
+        # Strata 0.2.42: ISTA-DASLab's GGUF builds, with the picture reader and the drafter of the .strata builds
+        self.assertEqual(nc["GSQ-RCO-IQ3_S"]["build_files"], ["NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf"])
+        self.assertEqual([f["name"] for f in nc["GSQ-RCO-IQ3_S"]["files"]],
+                         ["NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf", "NemoChonk-Nano-95B-A7B-Vision.strata"])
+        self.assertEqual(nc["GSQ-RCO-IQ3_S"]["option_files"], nc["Ultra"]["option_files"])
+        # Strata's row plans two cards, its engine uses one: planned again for the biggest card alone, with the copy of
+        # every expert the engine keeps in RAM; none where the card holds them all
+        fit = nc["GSQ-RCO-IQ3_S"]["native_fit"]
+        self.assertEqual((fit["cards"], fit["asked"][2], fit["placement"]["ram_gb"]), (1, [{"vram_gb": 24.0}], 18.1))
+        self.assertEqual(fit["ram_full_gb"], 36.0)
+        self.assertEqual(nc["Ultra"]["native_fit"]["cards"], 1)
+        self.assertNotIn("ram_full_gb", nc["Ultra"]["native_fit"])
+        self.assertNotIn("asked", nc["Compact"]["native_fit"])   # already one card: Strata's own row
         self.assertEqual(nc["Ultra"]["option_files"], {"dmtp5": {"name": "NemoChonk-Nano-95B-A7B-DMTP5.strata", "bytes": 1}})
         self.assertEqual(nc["Ultra"]["shared_dirs"], ["tokenizer", "tokenizer-serve"])
         # Strata 0.2.36: the drafter's default and whether the card drafts at all, asked with this computer's cards
@@ -905,7 +929,7 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual((ds["native"], ds["folder"], ds["own_path"]), ("dsv41", "deepseek41", False))
         self.assertEqual(sum(f["bytes"] for f in ds["files"]), 219)
         self.assertEqual(ds["build_files"], ["DeepSeek-GSQ-RCO-IQ1_S-00001-of-00002.gguf", "DeepSeek-GSQ-RCO-IQ1_S-00002-of-00002.gguf"])
-        self.assertEqual(ds["native_fit"], {"mode": "ssd_spill", "asked": ["GSQ-RCO-IQ1_S", None, ["card"]]})
+        self.assertEqual(ds["native_fit"], {"mode": "ssd_spill", "asked": ["GSQ-RCO-IQ1_S", None, [{"vram_gb": 16.0}, {"vram_gb": 24.0}]]})
 
 
 if __name__ == "__main__":

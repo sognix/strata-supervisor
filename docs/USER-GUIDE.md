@@ -328,12 +328,15 @@ RAM modes and no VRAM reserve, and all builds of one model are in one folder
 ### Mistral 5 NemoChonk-Nano-95B-A7B
 
 A model on an engine program of its own (Strata 0.2.35). Strata offers it only where an engine for your card ships:
-in this image NVIDIA cards (`cuda13`, `cuda12`) and AMD RX 7000 and RX 6000 (`rocm-gfx110x`); not on RX 9000 / R9700
-and Strix Halo under Linux yet. Like the other models with an engine of their own it has no RAM modes and no VRAM
+in this image NVIDIA cards (`cuda13`, `cuda12`) and AMD RX 7000 and RX 6000 (`rocm-gfx110x`), since Strata 0.2.42 also
+RX 9000 / R9700 (`rocm-gfx120x`) and Strix Halo (`rocm-gfx1151`). Like the other models with an engine of their own it has no RAM modes and no VRAM
 reserve, and all its builds are in one folder (`/data/Strata-data/models/nemochonk`).
 
 - **Builds:** `Ultra` (about 51 GB, closest to the full model) and `Compact` (about 38 GB), and since
-  Strata 0.2.41 Kujirachan's `CHiPS-Ultra` and `CHiPS-Compact` in the same sizes (fewer refusals). The picture reader
+  Strata 0.2.41 Kujirachan's `CHiPS-Ultra` and `CHiPS-Compact` in the same sizes (fewer refusals). Since Strata 0.2.42 also
+  ISTA-DASLab's GGUF builds, which Strata recommends: `GSQ-RCO-IQ3_S` (40.0 GB, the best of them), `-IQ3_XXS` (37.0 GB),
+  `-IQ2_S` (34.1 GB), `-IQ2_XS` (31.1 GB) and `-IQ2_XXS` (28.1 GB, the smallest). The drafter and the picture reader are
+  the same files for all builds. The picture reader
   (1.7 GB) is downloaded with pictures on. With **on** Strata runs it on the CPU on a card under 40 GB, else on the
   card; **on, reader on the card** and **on, reader on the CPU** choose yourself. On the card pictures are faster but
   the experts get about 4 GB less VRAM; on the CPU it takes about 2 GB of RAM. A
@@ -347,15 +350,18 @@ reserve, and all its builds are in one folder (`/data/Strata-data/models/nemocho
 - **Thinking effort** (section 2): off, low, high or max; high by default. A request to the API can still ask for
   another level.
 - **Memory:** the engine fills the card with the most-used experts and keeps the rest in RAM; it reads from the SSD
-  only when the card and RAM together are too small. There is no KV format and no memory tier to choose: Strata's
+  only when the card and RAM together are too small. When there is room it keeps a copy of every expert in RAM, so it takes
+  much more than it needs at least (`GSQ-RCO-IQ2_XXS` on a 24 GB card: at least 7 GB, up to 26 GB); the fit text shows
+  both. There is no KV format and no memory tier to choose: Strata's
   builds plan both themselves.
 - **GPU memory for other apps** (section 4, the first VRAM field): MiB kept free on each card the model uses. Empty
   lets the engine fill the card almost completely. If the card also drives a display or other programs use it, set
   1 to 2 GB here: without it the picture reader may find no room and the start stops with "out of memory".
-- **Cards:** up to two, but since Strata 0.2.36 the second card is used only on NVIDIA and only when the whole
-  model fits in the video memory of both cards. Otherwise Strata runs it on the strongest card, keeps the rest in RAM
-  and says so in the log. Strata decides which card computes, not the "main" role. With more than two cards on, the
-  form warns: Strata then keeps the two with the most VRAM.
+- **Cards:** use one, the strongest; a new config starts on the main card only. Strata means to use a second NVIDIA card
+  when the whole model fits in the video memory of both, but in our test with Strata 0.2.42 (RTX 3090 and RTX 5060 Ti) it
+  did not: with both cards on, the model ran on the weaker one alone (about 80 instead of 124 tokens per second) and kept
+  the rest in RAM. If you have an older config with two cards or "Strata's choice", set it to the strongest card ("Only 0"
+  if that is card 0).
 
 ### Meta Muse-Glimmer 1.5 30B
 
