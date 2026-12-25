@@ -3,6 +3,19 @@
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/);
 each release also names the Strata base image it was built on.
 
+## [v1.1.9] - 2026-12-25
+
+Built on Strata `0.2.42`.
+
+- [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 launch output gave a false message about pictures not being switched on.
+- [BUG] Fixed an issue where the NemoChonk drafter tile said the drafter was off while it was running.
+- [BUG] Fixed an issue where NemoChonk could run on the weaker card when two cards were on.
+- [BUG] Fixed an issue where NemoChonk memory estimates planned two cards while the engine runs on one.
+- [NEW] NemoChonk card help text now says to use one card.
+- [NEW] NemoChonk memory estimates show the RAM range the engine may take.
+- [NEW] NemoChonk version names show ISTA-DASLab GSQ-RCO builds.
+- [NEW] Setting TEST_SYSTEM=true shows a red TEST on the logo.
+
 ## [v1.1.8] - 2026-12-24
 
 Built on Strata `0.2.41`.

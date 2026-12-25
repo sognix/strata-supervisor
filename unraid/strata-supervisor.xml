@@ -22,7 +22,18 @@ Pick the image for your card when you install: the default tag is for NVIDIA RTX
 The web UI has no login: keep it on your LAN and set "Allowed host names".&#xD;
 &#xD;
 Unofficial private project, not affiliated with the Strata project.</Overview>
-  <Changes>### v1.1.8&#xD;
+  <Changes>### v1.1.9&#xD;
+- [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 launch output gave a false message about pictures not being switched on.&#xD;
+- [BUG] Fixed an issue where the NemoChonk drafter tile said the drafter was off while it was running.&#xD;
+- [BUG] Fixed an issue where NemoChonk could run on the weaker card when two cards were on.&#xD;
+- [BUG] Fixed an issue where NemoChonk memory estimates planned two cards while the engine runs on one.&#xD;
+- [NEW] NemoChonk card help text now says to use one card.&#xD;
+- [NEW] NemoChonk memory estimates show the RAM range the engine may take.&#xD;
+- [NEW] NemoChonk version names show ISTA-DASLab GSQ-RCO builds.&#xD;
+- [NEW] Setting TEST_SYSTEM=true shows a red TEST on the logo.&#xD;
+- Built on Strata 0.2.42.&#xD;
+&#xD;
+### v1.1.8&#xD;
 - [BUG] Fixed an issue where DeepSeek-V4.1-Flash-1214 could run more than one request at a time.&#xD;
 - [BUG] Fixed an issue where the dashboard Queue tile showed no running request while a model that answers one request at a time was reading or generating.&#xD;
 - [NEW] Kujirachan CHiPS builds of Muse-Glimmer and NemoChonk can now be added, configured, and run.&#xD;
