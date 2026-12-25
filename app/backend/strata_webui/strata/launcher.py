@@ -162,6 +162,7 @@ class _Launch:
     error: str | None = None   # Strata's own message when the launch ended with an error (launch_error)
     what: str = "setup"        # install runs only: "setup" (install()) or "tier" (tier_update())
     progress: dict | None = None   # tier_update(): Strata's last figures (install_state())
+    explain: Callable[[str], str | None] | None = None   # start(): our words under a line of Strata's (launch_notes.py)
 
 
 class Launcher:
@@ -292,9 +293,11 @@ class Launcher:
             return -1, str(exc)
         return done.returncode, done.stdout if done.stdout.strip() else done.stderr
 
-    def start(self, name: str, model_flags: list[str], before: Callable[[], None] | None = None) -> None:
+    def start(self, name: str, model_flags: list[str], before: Callable[[], None] | None = None,
+              explain: Callable[[str], str | None] | None = None) -> None:
         """Start `strata launch` in the background. Refuses while anything is loaded or busy. `before` runs right before
-        the start, only when it is not refused: nothing uses this config's files then."""
+        the start, only when it is not refused: nothing uses this config's files then. `explain` gives a line of our
+        own to put under an output line of Strata's, or None."""
         check_model_name(name)
         with self._lock:
             if self._busy:
@@ -338,7 +341,7 @@ class Launcher:
             except OSError as exc:
                 self._placeholder.try_hold()
                 raise LaunchError(f"Could not start strata launch: {exc}") from exc
-            launch = _Launch(name, process, self._clock())
+            launch = _Launch(name, process, self._clock(), explain=explain)
             self._launch = launch
             self._active = name
         threading.Thread(target=self._follow, args=(launch,), daemon=True).start()
@@ -478,6 +481,9 @@ class Launcher:
         with launch.process.stdout:
             for line in launch.process.stdout:
                 out.append(line.rstrip("\n"))
+                note = launch.explain(line) if launch.explain else None
+                if note:
+                    out.append(note)
         launch.exit_code = launch.process.wait()
         out.append(f"[{what} ended with exit code {launch.exit_code}]")
         if launch.exit_code and not self._busy:   # an unload cancels with SIGINT: no error then
