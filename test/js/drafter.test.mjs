@@ -36,6 +36,10 @@ test("DeepSeek's fixed word off does not say its drafter is off", () => {
   assert.equal(draftingWord(nemo(true), "", false), null);
   assert.equal(draftingWord(nemo(false), "", false), "off");
   assert.equal(draftingWord(nemo(null), "", false), "off");
+  // Hy4.1-Flash (seen with Strata 0.2.44): the same, unless the config turns drafting off
+  const hy41 = { model: "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", drafting: "off", drafter_on: true };
+  assert.equal(draftingWord(hy41, "", false), null);
+  assert.equal(draftingWord(hy41, "off", false), "off");
   // Muse-Glimmer: since Strata 0.2.42 its word is right, "dflash2" with the drafter and "off" without
   assert.equal(draftingWord({ model: "glimmer-gsq-rco-iq3_s", drafting: "dflash2" }, "", true), "dflash2");
   assert.equal(draftingWord({ model: "glimmer-gsq-rco-iq3_s", drafting: "off" }, "", false), "off");

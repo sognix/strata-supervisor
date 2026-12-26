@@ -34,6 +34,7 @@ class Hy41Test(unittest.TestCase):
                          ["--model", "IQ2_CH", "--family", "hy4-flash", "--context", "1m", "--kv", "int8", "--vision", "cpu",
                           "--parallel", "2", "--gpu", "1"])
         self.assertNotIn("--gpu", self.flags())                 # Strata's choice of the card
+        self.assertNotIn("--kv", self.flags(kv=""))             # Strata's choice: the AMD engine has no int8
         self.assertEqual(self.flags(kv="fp16", mtp="off")[-4:], ["--vision", "off", "--drafting", "off"])
         self.assertEqual(self.flags(drafting="mtp", hy4_resident_experts="on", hy4_expert_vram_gib=12, hy4_draft_tokens=4)[-7:],
                          ["--drafting", "mtp", "--resident-experts", "--expert-vram", "12", "--draft-tokens", "4"])

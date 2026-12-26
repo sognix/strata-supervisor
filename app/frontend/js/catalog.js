@@ -314,8 +314,9 @@ ENGINES.dsv41 = {
 ENGINES.hy41 = {
   ...NATIVE, id: "hy41", oneCard: true, parallelMax: 16, cardLimit: () => 1, cardsNote: HY41_CARD_TEXT,
   parallelHint: (top) => `0 = one at a time (Strata's default, the fastest for one user) · up to ${top}`,
-  kv: () => [["int8", "int8 (default)"], ["fp16", "fp16 (about 1.7 times int8)"]],
-  kvHint: () => "the context cache on the card: about 1 GiB with int8 at 128K",
+  // hy4_flash.kv_format(): without --kv int8 where the engine has it, else fp16 (the AMD engine 0.1.95 refuses int8)
+  kv: () => [["", "Strata's choice (int8, or fp16 where the engine has no int8)"], ["int8", "int8"], ["fp16", "fp16 (about 1.7 times int8)"]],
+  kvHint: () => "the context cache on the card: about 1 GiB with int8 at 128K, 1.7 GiB with fp16 · not every engine has int8",
   drafter: { ...NATIVE.drafter, label: "Drafting", overviewLabel: "Drafting", auto: "Strata's choice (on)", overviewAuto: "Strata's choice (on)",
     hint: "drafts several words per step; the answer stays the same · Strata turns it down itself where it does not pay" },
   readerChoice: true,

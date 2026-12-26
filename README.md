@@ -220,7 +220,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
   does not pass the effort on for this model and plans its memory for one request. Tested on one RX 7900 XTX only: it runs, but slowly (about 1 to 2 tokens per second
   with 45 GB of RAM and the files on a USB SSD).
 - Tencent Hy4.1-Flash (Strata 0.2.43) runs on an engine of its own, on one card plus RAM and SSD. It is a very big
-  download (128 GB and more), and Strata names 64 GB of RAM for the smallest build. Not tested yet with the real model.
+  download (128 GB and more), and Strata names 64 GB of RAM for the smallest build. Tested with that build (`IQ2_CH`)
+  on one RX 7900 XTX: about 5 to 6 tokens per second with 45 GB of RAM.
   Builds of the older Hy4.0 (`SQ-64`, `SQ-96`, `SQ-128`) can no longer be downloaded; files already on disk stay in the list.
 - Only one model is loaded at a time. Strata's "one model per card" mode is not supported.
 - Tuning (`--tune`) is not offered.

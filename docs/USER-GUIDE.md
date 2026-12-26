@@ -254,8 +254,10 @@ The form adapts when you pick one:
 
 ### Tencent Hy4.1-Flash
 
-Strata 0.2.43 replaces Hy4.0 with Hy4.1-Flash: `IQ2_CH` "Compact", `IQ2_AH` "Balanced" and `Q4_K_M` "Full quality". Not
-tested yet with the real model.
+Strata 0.2.43 replaces Hy4.0 with Hy4.1-Flash: `IQ2_CH` "Compact", `IQ2_AH` "Balanced" and `Q4_K_M` "Full quality".
+`IQ2_CH` is tested on an AMD RX 7900 XTX with 45 GB of RAM for the container: about 5 to 6 tokens per second, 38 GB of RAM
+in use. The first start took 7.5 minutes, because Strata checks a 63 GB file once; the next one about 3.5 minutes. The
+two bigger builds are not tested.
 
 - **Size:** `IQ2_CH` is a download of about 128 GB, `Q4_K_M` about 170 GB. Strata also wants about 40 GB of free space to
   prepare the model. It names 64, 80 and 128 GB of RAM for the three builds; with less, more is read from the SSD, which is slow.
@@ -263,7 +265,8 @@ tested yet with the real model.
   model. You can cancel it; the next load goes on where it stopped. **Check download** and **Plan** say how much is still
   missing, and show Strata's plan once the files are there.
 - **Card:** one card, the main one.
-- **KV format:** `int8` (default) or `fp16`. **Context:** 4K to 1M.
+- **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8` (AMD RX 7000 with
+  Strata 0.2.44, where a load with `int8` is refused). **Context:** 4K to 1M.
 - **Parallel requests:** 0 means one at a time, the fastest for one user. Up to 16.
 - **Drafting:** on by default with DFly2.1, a small extra file (0.9 GB) that comes with the download. You can choose the
   model's own draft layer instead, or switch drafting off.

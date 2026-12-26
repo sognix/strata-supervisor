@@ -80,6 +80,7 @@ Local test 2026-11-27 on the 7900 XTX with Inkling-2-Mini `UD-IQ1_S`, once with 
   then 78 tok/s. With `vram_reserve_mib = 2048` and pictures on: `--vram-reserve-mib 2048 … --vram-gib 21.98`,
   12.82 GiB of experts, the picture reader on the card (1.68 GiB), ready after 144 s. The form, the model page and the
   Models page checked headless (no JS errors).
+- **Local run Hy4.1-Flash `IQ2_CH` with Strata 0.2.44 (2026-12-26, RX 7900 XTX, engine `strata-hy4` 0.1.95 hip-rx7900, 32K, pictures on, DFly2.1; container `--memory 45g --memory-swap -1`; all through the GUI):** download 128 GB at about 42 MB/s; twice "huggingface.co did not answer within 2 seconds" at the change to the next file (cause not found; the 2 s are Strata's pause between its two tries), Load again went on each time. `--kv int8` refused by the engine, fp16 works, and so does no `--kv`. First start 7.5 min (experts into RAM about 2 min, SHA-256 of shard 2 247.7 s), second about 3.5 min (stamp instead of the hash). Experts: 6.2 GB fixed and 3.0 GB adaptive on the card, 38.3 GB page-locked in RAM ("RAM budget 35.7 GB (38.3 GB wanted)"), container at most 38.4 GiB, VRAM 21.2 GB, no swap. Chat `17*23` → `391`, 5.3 to 6.1 tok/s, long thinking; a test picture (red circle, blue square) read right in 44 s, reader on the card. DFly2.1 brought nothing (1.01 to 1.08 tokens per step, the engine backs off by itself). Unload in 1.5 s, RAM and VRAM free again.
 
 ## Section 7, Strata's model list cache (as written up to 2026-12-16)
 

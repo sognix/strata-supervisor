@@ -62,7 +62,7 @@ test("Hy4.1-Flash (Strata 0.2.43): one card, formats and a drafter of its own; H
       { name: "mmproj-Hy4.1-flash-bf16.gguf", bytes: 2e9 }],
     native_fit: { mode: "near_resident_ssd", context: 131072, placement: { vram_gb: 12, ram_gb: 5, ssd_gb: 6 }, fit: { level: "tight", text: "wants about 64 GB" } } };
   assert.equal(engineOf(hy41).oneCard, true);
-  assert.deepEqual(kvChoices(hy41, "cuda").map(([v]) => v), ["int8", "fp16"]);
+  assert.deepEqual(kvChoices(hy41, "cuda").map(([v]) => v), ["", "int8", "fp16"]);   // "": Strata takes what its engine can
   assert.equal(maxParallel(hy41), 16);
   assert.equal(parallelDefault(hy41), "one at a time");
   assert.deepEqual(draftingOf(hy41).choices.map(([v]) => v), ["", "mtp"]);

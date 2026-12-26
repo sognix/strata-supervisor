@@ -13,7 +13,9 @@ const short = (n) => (n % 1048576 === 0 ? `${n / 1048576}M` : n % 1024 === 0 ? `
 
 export function runSection(ctx) {
   const { cfg, cat } = ctx;
-  let kvWanted = cfg.kv;  // the KV format asked for, kept while the list changes with the family (sync)
+  // The KV format asked for, kept while the list changes with the version (sync): the one picked here, else the saved one
+  // while the engine stays the same. A new config and another engine start with that engine's default.
+  let kvPicked = null, savedEngine = null;
 
   const contexts = el("datalist", { id: "dl-contexts" },
     ...(cat.contexts.length ? cat.contexts.map(contextText) : ["32k", "64k", "128k", "256k"]).map((x) => el("option", { value: x })));
@@ -62,6 +64,8 @@ export function runSection(ctx) {
     const kvList = engine.kv(backend());
     const list = kvList || FLASH_KV;
     kv.replaceChildren(...list.map(([v, t]) => el("option", { value: v }, t)));
+    if (savedEngine === null) savedEngine = engine.id;
+    const kvWanted = kvPicked !== null ? kvPicked : ctx.entry && savedEngine === engine.id ? cfg.kv : null;
     kv.value = list.some(([v]) => v === kvWanted) ? kvWanted : list[0][0];
     kv.disabled = !kvList;
     kvExplain.textContent = engine.kvHint(backend());
@@ -143,7 +147,7 @@ export function runSection(ctx) {
       // a new choice changes the note and whether DFlash2 can be chosen again; sync() would skip it (same engine)
       drafting.addEventListener("change", () => { draftingWanted = drafting.value; syncDrafting(ctx.engine, ctx.row); });
       mtp.addEventListener("change", () => syncDrafting(ctx.engine, ctx.row));
-      kv.addEventListener("input", () => { kvWanted = kv.value; });
+      kv.addEventListener("input", () => { kvPicked = kv.value; });
     },
     /** The fields whose change moves the estimate (the KV cache per session; the draft layer takes VRAM too). */
     estimateInputs: [context, kv, parallel, mtp],

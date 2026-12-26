@@ -61,6 +61,9 @@ class SummaryTest(unittest.TestCase):
         for on in (True, False):
             nemo = {**IDLE, "engine": {**IDLE["engine"], "nemochonk": {"drafting": {"on": on, "acceptance": None}}}}
             self.assertIs(metrics.summary(nemo)["engine"]["drafter_on"], on)
+        for name, on in (("dfly2.1", True), ("none", None), (None, None)):   # Hy4.1-Flash (Strata 0.2.44)
+            hy41 = {**IDLE, "engine": {**IDLE["engine"], "arch": "hy4flash", "drafter": name, "drafting": "off"}}
+            self.assertIs(metrics.summary(hy41)["engine"]["drafter_on"], on)
         self.assertTrue(s["engine"]["drafting_note"].startswith("Drafting on:"))
         self.assertEqual((s["totals"]["drafts_offered"], s["totals"]["drafts_accepted"]), (1840, 802))
 
