@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .launcher import LaunchError, check_model_name
+from .own_models import hy41_first_shard
 from ..core.ownership import Owner, set_file_owner
 
 KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
@@ -24,7 +25,8 @@ KV_FORMATS = ("int8", "k8v4", "q4_0", "fp16")
 # Metal and SYCL Strata turns those two into fp8 and says so). Qwen3.6-35B-A3B: its engine takes fp32 (the default), fp16,
 # fp8 and fp4, but `strata launch --kv` accepts only fp16 and fp8 of them (settings.py KV_MODES; runner.py passes those on
 # for arch qwen35moe). Ornith-1.5-35B-A3B (Strata 0.2.23, #7134) is the same architecture on the same engine path,
-# so the same two. Inkling-2-Mini's default since Strata 0.2.24 is "auto": fp8 on NVIDIA cards, fp16 elsewhere. Hy4-Flash: none. A Flash-Next value left in such a file (int8, the old default) also means Strata's
+# so the same two. Inkling-2-Mini's default since Strata 0.2.24 is "auto": fp8 on NVIDIA cards, fp16 elsewhere. Hy4.1-Flash
+# (Strata 0.2.43, hy4_gguf.KV_CHOICES): int8, its default, and fp16; the Hy4.0 .strata builds none (own_kv_formats). A Flash-Next value left in such a file (int8, the old default) also means Strata's
 # default: it is accepted and not passed on. Qwen4-35B-A3B (Strata 0.2.26): int8 (its default), fp16, k8v4, q4_0, and fp8
 # on CUDA only (strata_control/qwen4_family.py KV_CHOICES, KV_BACKENDS; runner.py passes --kv for it). Ling-3.2-Air
 # (Strata 0.2.25): none (runner.py passes --kv only to the non-native families and Qwen4). NemoChonk-Nano-95B-A7B
@@ -37,13 +39,17 @@ OWN_KV_FORMATS = {
     "inkling-2-mini": ("fp16", "fp8", "k8v8", "k8v4"),
     "qwen36": ("fp16", "fp8"),
     "ornith": ("fp16", "fp8"),
-    "hy4-flash": (),
+    "hy4-flash": ("int8", "fp16"),
     "qwen4-35b-a3b": ("int8", "fp16", "k8v4", "q4_0", "fp8"),
     "ling-3.2-air": (),
     "nemochonk": ("bf16", "q8_0", "q4_0"),
     "glimmer": ("auto", "fp16", "q8_0", "q5_0", "q4_1", "nvfp4", "q4_0"),
     "deepseek41": (),
 }
+# Hy4.0's builds (.strata, Strata 0.2.18 to 0.2.42): no longer downloadable, but files on disk still run, on the rules of
+# their own engine. Every other version of the family is a Hy4.1-Flash GGUF build (Strata 0.2.43).
+HY4 = "hy4-flash"
+HY4_STRATA_BUILDS = frozenset({"SQ-64", "SQ-96", "SQ-128"})
 VISION_MODES = ("off", "on", "gpu", "cpu")
 MTP_MODES = ("", "on", "off", "auto")
 ROLES = ("main", "helper", "off")
@@ -86,7 +92,8 @@ READER_CHOICE_FAMILIES = frozenset({LING, NEMOCHONK, GLIMMER})
 # only on one card: with two its engine refuses to start (_validate); DeepSeek-V4.1-Flash-1214 one:
 # its engine takes up to 8 since Strata 0.2.41 (dsv41_family.PARALLEL_MAX), but setup still plans the memory for one
 # (runner.py setup_args), so the form offers none; the others up to 8.
-MAX_PARALLEL = {"inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64, DSV41: 1}
+# Hy4.1-Flash up to 16 (hy4_gguf.MAX_PARALLEL), one by default.
+MAX_PARALLEL = {HY4: 16, "inkling-2-mini": 64, LING: 1, QWEN4: 8, NEMOCHONK: 1, GLIMMER: 64, DSV41: 1}
 
 # Options of one family only (`strata launch` flags, strata_cli/launch/cmd.py, Strata 0.2.27). "" or 0 means Strata's
 # choice: the flag is left out. Ling-3.2-Air: --thinking, --tier, --vram-budget-gib, --ram-budget-gib, --turbo-ssd,
@@ -111,8 +118,10 @@ FAMILY_OPTIONS = {
     QWEN4: ("effort", "ple", "loop"),
     NEMOCHONK: ("effort",),
     GLIMMER: ("effort",),
+    # Hy4.1-Flash (0.2.43): --resident-experts / --no-resident-experts, --expert-vram, --draft-tokens
+    HY4: ("hy4_resident_experts", "hy4_expert_vram_gib", "hy4_draft_tokens"),
 }
-FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B",
+FAMILY_TITLES = {HY4: "Hy4.1-Flash", LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoChonk-Nano-95B-A7B",
                  GLIMMER: "Muse-Glimmer 1.5 30B"}
 # `strata launch --drafting` (strata_cli/launch/settings.py DRAFTING_MODES), offered per family. "" = Strata's choice.
 # Qwen4-35B-A3B (0.2.29): dflash2 instead of the MTP file, NVIDIA RTX 20 and newer (qwen4_family.dflash2_ready).
@@ -120,7 +129,8 @@ FAMILY_TITLES = {LING: "Ling-3.2-Air", QWEN4: "Qwen4-35B-A3B", NEMOCHONK: "NemoC
 # (drafting.AUTO_DFLASH2_NAMED) and the draft layer elsewhere; mtp or dflash2 by name. "Off" is the draft layer field
 # (mtp off), so the two are not set against each other.
 CODER = "coder"
-DRAFTING_MODES = {QWEN4: ("", "dflash2"), CODER: ("", "mtp", "dflash2")}
+# Hy4.1-Flash (0.2.43): DFly2.1 (a file beside the model) by default, or the draft layer built into the model (mtp).
+DRAFTING_MODES = {QWEN4: ("", "dflash2"), CODER: ("", "mtp", "dflash2"), HY4: ("", "mtp")}
 DEFAULT_MAX_PARALLEL = 8
 
 MODEL_SIZE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")
@@ -171,6 +181,10 @@ class ModelConfig:
     drafting: str = ""
     ple: str = ""
     loop: str = ""
+    # Hy4.1-Flash only
+    hy4_resident_experts: str = ""
+    hy4_expert_vram_gib: int = 0
+    hy4_draft_tokens: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -198,12 +212,13 @@ def from_dict(data: dict, model_path_roots: tuple[Path, ...]) -> ModelConfig:
 
 def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     for name in ("model", "family", "model_path", "context", "kv", "vision", "mtp", "gpu_roles", "ram_mode", "notes",
-                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop"):
+                 "thinking", "tier", "turbo_ssd", "expert_skip", "effort", "drafting", "ple", "loop", "hy4_resident_experts"):
         value = getattr(cfg, name)
         if not isinstance(value, str):
             raise ConfigError(f"{name} must be text.")
         setattr(cfg, name, value.strip() if name != "notes" else value)
-    for name in ("parallel", "ram_budget_gib", "ling_vram_budget_gib", "ling_ram_budget_gib", "cpu_coexec"):
+    for name in ("parallel", "ram_budget_gib", "ling_vram_budget_gib", "ling_ram_budget_gib", "cpu_coexec",
+                 "hy4_expert_vram_gib", "hy4_draft_tokens"):
         if not _is_int(getattr(cfg, name)):
             raise ConfigError(f"{name} must be a whole number.")
     for name in ("vram_reserve_mib", "vram_reserve_later_mib"):
@@ -221,7 +236,7 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
         cfg.model_path = str(_inside_roots(cfg.model_path, roots))
     if not CONTEXT.fullmatch(cfg.context):
         raise ConfigError(f"{cfg.context!r} is not a context size: e.g. 32k, 128k, 1m or a number of tokens.")
-    own_kv = OWN_KV_FORMATS.get(cfg.family)
+    own_kv = own_kv_formats(cfg)
     _one_of("kv", cfg.kv, KV_FORMATS if own_kv is None else ("",) + own_kv + KV_FORMATS)
     _one_of("vision", cfg.vision, VISION_MODES)
     _one_of("mtp", cfg.mtp, MTP_MODES)
@@ -232,7 +247,7 @@ def _validate(cfg: ModelConfig, roots: tuple[Path, ...]) -> None:
     top = MAX_PARALLEL.get(cfg.family, DEFAULT_MAX_PARALLEL)
     if not 0 <= cfg.parallel <= top:
         raise ConfigError(f"parallel must be 0 (fit to the cards) or 1 to {top}.")
-    if cfg.family in NATIVE_FAMILIES - READER_CHOICE_FAMILIES and cfg.vision not in ("off", "on"):
+    if cfg.family in NATIVE_FAMILIES - READER_CHOICE_FAMILIES and not is_hy41(cfg) and cfg.vision not in ("off", "on"):
         raise ConfigError("vision must be 'off' or 'on' for this model: its engine has its own picture reader.")
     if cfg.ram_mode == "budget":
         if not 1 <= cfg.ram_budget_gib <= 4096:
@@ -269,15 +284,24 @@ def _family_options(cfg: ModelConfig) -> None:
     _one_of("effort", cfg.effort, GLIMMER_EFFORT_MODES if cfg.family == GLIMMER else EFFORT_MODES)
     if cfg.drafting:
         if cfg.family not in DRAFTING_MODES:
-            raise ConfigError("drafting is only for Qwen4-35B-A3B and the Qwen3.8-Flash-Next Coder; leave it empty for this model.")
+            raise ConfigError("drafting is only for Qwen4-35B-A3B, Hy4.1-Flash and the Qwen3.8-Flash-Next Coder; leave it empty for this model.")
         _one_of("drafting", cfg.drafting, DRAFTING_MODES[cfg.family])
         if cfg.family == CODER and cfg.mtp == "off":
             raise ConfigError("The draft layer is off, so there is no drafter to choose: leave the drafter empty or turn the draft layer on.")
+        if cfg.family == HY4 and cfg.mtp == "off":
+            raise ConfigError("Drafting is off, so there is no drafter to choose: leave the drafter empty or turn drafting on.")
     _one_of("ple", cfg.ple, PLE_MODES)
     _one_of("loop", cfg.loop, LOOP_MODES)
     for name in ("ling_vram_budget_gib", "ling_ram_budget_gib"):
         if not 0 <= getattr(cfg, name) <= 4096:
             raise ConfigError(f"{name} must be 0 (Strata's choice) or 1 to 4096 GiB.")
+    _one_of("hy4_resident_experts", cfg.hy4_resident_experts, ("", "on", "off"))
+    if not 0 <= cfg.hy4_expert_vram_gib <= 4096:
+        raise ConfigError("hy4_expert_vram_gib must be 0 (Strata's choice) or 1 to 4096 GiB.")
+    if not 0 <= cfg.hy4_draft_tokens <= 7:
+        raise ConfigError("hy4_draft_tokens must be 0 (Strata's choice) or 1 to 7.")
+    if cfg.family == HY4 and not is_hy41(cfg) and (cfg.drafting or any(getattr(cfg, n) for n in FAMILY_OPTIONS[HY4])):
+        raise ConfigError(f"The drafter and expert options are for Hy4.1-Flash only; leave them empty for {cfg.model}.")
     if not 0 <= cfg.cpu_coexec <= 64:
         raise ConfigError("cpu_coexec must be 0 (off) or 1 to 64 threads.")
     owners: dict[str, list[str]] = {}
@@ -333,6 +357,34 @@ def normalize_roles(text: str) -> str:
     return ",".join(f"{i}={r}" for i, r in sorted(seen.items()))
 
 
+def is_hy41(cfg: ModelConfig) -> bool:
+    """A Hy4.1-Flash GGUF build (Strata 0.2.43), not one of Hy4.0's .strata builds."""
+    return cfg.family == HY4 and cfg.model.upper() not in HY4_STRATA_BUILDS
+
+
+def own_kv_formats(cfg: ModelConfig) -> tuple[str, ...] | None:
+    """The family's own KV formats (OWN_KV_FORMATS); None for the families on Flash-Next's engine."""
+    if cfg.family == HY4 and not is_hy41(cfg):
+        return ()
+    return OWN_KV_FORMATS.get(cfg.family)
+
+
+def main_card(roles: str) -> str:
+    """The number of the card with the role main, or "" when Strata chooses the cards."""
+    return next((part.partition("=")[0] for part in roles.split(",") if part.endswith("=main")), "")
+
+
+def hy41_setup_flags(cfg: ModelConfig) -> list[str]:
+    """What Strata's setup needs to download a Hy4.1-Flash build for this config (setup.py install_hy4_flash_gguf). The
+    settings of the start itself come with the launch after it."""
+    flags = ["--family", cfg.family, "--model", cfg.model, "--vision", "no" if cfg.vision == "off" else "yes"]
+    if cfg.mtp == "off":
+        flags += ["--mtp", "off"]   # setup then leaves the DFly2.1 file out
+    if main_card(cfg.gpu_roles):
+        flags += ["--gpu", main_card(cfg.gpu_roles)]
+    return flags
+
+
 def cards_in_use(roles: str) -> int:
     """How many cards the roles switch on (main and helpers); 0 when Strata chooses the cards."""
     return sum(1 for part in roles.split(",") if part and not part.endswith("=off"))
@@ -346,10 +398,12 @@ def to_flags(cfg: ModelConfig) -> list[str]:
     if cfg.family:
         flags += ["--family", cfg.family]
     if cfg.model_path:
-        flags += ["--model-path", cfg.model_path]
+        # Hy4.1-Flash: its first file. In a folder that also holds the drafter Strata sees two models (hy4_flash.model_file())
+        first = hy41_first_shard(Path(cfg.model_path)) if is_hy41(cfg) else None
+        flags += ["--model-path", str(first or cfg.model_path)]
     native = cfg.family in NATIVE_FAMILIES
     flags += ["--context", cfg.context]
-    own_kv = OWN_KV_FORMATS.get(cfg.family)
+    own_kv = own_kv_formats(cfg)
     if own_kv is None:
         flags += ["--kv", cfg.kv]
     elif cfg.kv in own_kv:
@@ -374,7 +428,12 @@ def to_flags(cfg: ModelConfig) -> list[str]:
         # without the flag `strata launch` fills in a number by the card's VRAM (settings.py fit_parallel: 3 on 24 GB),
         # and since Strata 0.2.41 this engine takes it
         flags += ["--parallel", "1"]
-    if cfg.gpu_roles:
+    if is_hy41(cfg):
+        # The one exception to "roles only" (user, 2026-12-26): this engine runs on one card and refuses roles
+        # (strata_control/hy4_flash.py defaults())
+        if main_card(cfg.gpu_roles):
+            flags += ["--gpu", main_card(cfg.gpu_roles)]
+    elif cfg.gpu_roles:
         flags += ["--gpu-roles", cfg.gpu_roles]  # roles only, never --gpu (IMPLEMENTATION.md, 5.2)
     if not native:  # these engines have no RAM mode and no VRAM reserve
         if cfg.ram_mode == "resident-experts":
@@ -438,6 +497,13 @@ def _family_flags(cfg: ModelConfig) -> list[str]:
     elif cfg.family in (NEMOCHONK, GLIMMER):
         if cfg.effort:
             flags += ["--effort", cfg.effort]
+    elif is_hy41(cfg):
+        if cfg.hy4_resident_experts:
+            flags += ["--resident-experts" if cfg.hy4_resident_experts == "on" else "--no-resident-experts"]
+        if cfg.hy4_expert_vram_gib:
+            flags += ["--expert-vram", str(cfg.hy4_expert_vram_gib)]
+        if cfg.hy4_draft_tokens and cfg.mtp != "off":
+            flags += ["--draft-tokens", str(cfg.hy4_draft_tokens)]
     return flags
 
 

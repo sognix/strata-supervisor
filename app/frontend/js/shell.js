@@ -69,7 +69,6 @@ function renderBanners() {
   // Every error text comes tagged from the server: "Strata error:" for Strata's own messages, "Strata Supervisor
   // error:" for the supervisor's (core/messages.py), and is in the log as well.
   if (m.active && m.launch_error) add("error", `${m.launch_error} (${m.active})`);
-  if (m.active && m.launch_info) add("note", m.launch_info);   // under Strata's refusal: how to get a build it cannot download
   if (m.active && m.error) add("error", `${m.error} (${m.active})`);
   if (status.unload.error) add("error", status.unload.error);
   if (run.error && !run.running) add("error", `${run.error} (update of ${run.label})`);

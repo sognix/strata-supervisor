@@ -47,6 +47,13 @@ class LaunchNotesTest(unittest.TestCase):
         self.assertIsNone(launch_notes.explain("Strata is serving.", "deepseek41", self.models))
         self.assertIsNone(launch_notes.explain(LINE, "deepseek41", None))
 
+    def test_hy41_warnings_from_the_older_model(self) -> None:
+        for line in ("[!] Hy4-Flash answers one request at a time, so --parallel 2 is not used.",
+                     "[!] 256K is more than Hy4-Flash is set up for (128K)."):
+            self.assertIn("older Hy4.0", launch_notes.explain(line, "hy4-flash", self.models))
+            self.assertIsNone(launch_notes.explain(line, "ling-3.2-air", self.models))
+        self.assertIsNone(launch_notes.explain("Strata is serving.", "hy4-flash", self.models))
+
     def test_load_puts_it_below_stratas_line_and_logs_it_once(self) -> None:
         self.add_reader()
         env = {"FAKE_STRATA_STATE": str(self.root / "fake-state"), "FAKE_LAUNCH_SECONDS": "0.1", "FAKE_LAUNCH_SAYS": LINE}

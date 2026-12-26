@@ -70,8 +70,8 @@ def family_module(kind):
     except Exception:
         return None
 def hy4_gguf_build(kind, model):
-    # AngelSlim's Hy4-Flash GGUF builds (Strata 0.2.25, NVIDIA only): `strata launch` does not download them
-    # (strata_cli/launch/cmd.py refuses with its own message), only setup.py or the desktop app does.
+    # AngelSlim's Hy4.1-Flash GGUF builds (Strata 0.2.43): an engine and rules of their own, and `strata launch` does not
+    # download them (strata_cli/launch/cmd.py): the supervisor runs Strata's setup first (web/api.py load()).
     if kind != "hy4":
         return False
     try:
@@ -428,7 +428,7 @@ for fam in cat.strata.model_table(hw):
             # build it no longer offers. Strata 0.2.29 lists old Inkling builds while installed but refuses to load
             # them ("There is no model called ..."); the page marks those red (user, 2026-12-13)
             "loadable": loadable(size, fam),
-            "manual_download": hy4_gguf_build(kind, size.get("model")),
+            "hy41": hy4_gguf_build(kind, size.get("model")),
             "reads_pictures": reads_pictures, "parallel_max": parallel_max,
             "dmtp5_default": dmtp5_default, "dmtp5_possible": dmtp5_possible,
             "gguf_made": gguf_made(kind, size.get("model")),

@@ -384,18 +384,71 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("k" * 24, json.dumps(body))
 
-    def test_manual_download_info(self) -> None:
-        # A Hy4-Flash GGUF build (catalog.py manual_download): after Strata's refusal the page gets how to get it by hand
-        self.assertEqual(self.call("POST", "/api/models/hg", {"model": "Q4_K_M_MTP_Q8_0", "family": "hy4-flash"})[0], 200)
-        self.assertEqual(self.call("POST", "/api/models/sq", {"model": "SQ-64", "family": "hy4-flash"})[0], 200)
-        rows = [{"family": "hy4-flash", "model": "Q4_K_M_MTP_Q8_0", "manual_download": True,
-                 "files": [{"name": "Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf"}]},
-                {"family": "hy4-flash", "model": "SQ-64", "manual_download": False}]
+    def hy41_app(self) -> Path:
+        """A catalog with one Hy4.1-Flash build and an empty models folder; returns the family's folder."""
+        models = Path(self._tmp.name) / "Strata-data" / "models"
+        (models / "hy4-flash").mkdir(parents=True)
+        self.app.strata_models_dir = models
+        files = [{"name": n, "bytes": b} for n, b in (("Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", 62_000_000_000),
+                 ("Hy4.1-flash-IQ2_CH-00002-of-00002.gguf", 63_000_000_000), ("Hy4.1-flash-DFly2.1-Q8_0.gguf", 900_000_000),
+                 ("mmproj-Hy4.1-flash-bf16.gguf", 1_000_000_000))]
+        rows = [{"family": "hy4-flash", "model": "IQ2_CH", "hy41": True, "native": "hy4", "folder": "hy4-flash",
+                 "installed": False, "download_gb": 127, "files": files}]
         self.app._catalog_cache.get = lambda fresh=False: {"rows": rows, "contexts": [], "error": None}
-        info = self.app._manual_download_info("hg")
-        self.assertIn("Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf", info)
-        self.assertIn(str(self.app.models_root), info)
-        self.assertIsNone(self.app._manual_download_info("sq"))
+        return models / "hy4-flash"
+
+    def test_hy41_is_downloaded_by_the_setup_first(self) -> None:
+        folder = self.hy41_app()
+        make = lambda **v: model_config.from_dict({"model": "IQ2_CH", "family": "hy4-flash", **v}, (Path("/models"),))  # noqa: E731
+        first = folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf"
+        cfg, setup = self.app._hy41_launch(make(vision="gpu", gpu_roles="0=off,1=main"))
+        self.assertEqual(cfg.model_path, str(first))
+        self.assertEqual(setup, ["--family", "hy4-flash", "--model", "IQ2_CH", "--vision", "yes", "--gpu", "1"])
+        self.assertEqual(self.app._hy41_launch(make(mtp="off"))[1],
+                         ["--family", "hy4-flash", "--model", "IQ2_CH", "--vision", "no", "--mtp", "off"])
+        # only what this config needs counts: neither the picture reader nor the drafter when both are off
+        for n in ("00001", "00002"):
+            (folder / f"Hy4.1-flash-IQ2_CH-{n}-of-00002.gguf").write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(make(mtp="off"))[1])
+        self.assertIsNotNone(self.app._hy41_launch(make())[1])
+        (folder / "Hy4.1-flash-DFly2.1-Q8_0.gguf").write_bytes(b"x")
+        self.assertIsNone(self.app._hy41_launch(make())[1])
+        (folder / "Hy4.1-flash-IQ2_CH-00002-of-00002.gguf.part").write_bytes(b"")   # half a download
+        self.assertIsNotNone(self.app._hy41_launch(make())[1])
+        # Hy4.0's builds and other families stay as they are
+        old = model_config.from_dict({"model": "SQ-64", "family": "hy4-flash"}, (Path("/models"),))
+        self.assertEqual(self.app._hy41_launch(old), (old, None))
+
+    def test_hy41_plan_and_on_disk(self) -> None:
+        folder = self.hy41_app()
+        body = {"model": "IQ2_CH", "family": "hy4-flash", "vision": "on"}
+        status, plan = self.call("POST", "/api/models/hy/plan", {"config": body})
+        self.assertEqual(status, 200)
+        self.assertIn("Still to download: 126.9 GB", plan["info"])
+        with (folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf.part").open("wb") as part:
+            part.truncate(12_000_000_000)                       # sparse: takes no space
+        self.assertIn("Still to download: 114.9 GB", self.call("POST", "/api/models/hy/plan", {"config": body})[1]["info"])
+        (folder / "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf.part").unlink()
+        row = lambda: self.call("GET", "/api/models")[1]["catalog"]["rows"][0]  # noqa: E731
+        self.assertFalse(row()["installed"])
+        for n in ("00001", "00002"):
+            (folder / f"Hy4.1-flash-IQ2_CH-{n}-of-00002.gguf").write_bytes(b"x")
+        self.assertTrue(row()["installed"])
+
+    def test_hy41_speed_health(self) -> None:
+        self.hy41_app()
+        for name, model in (("hy", "IQ2_CH"), ("sq", "SQ-64")):
+            self.assertEqual(self.call("POST", f"/api/models/{name}", {"model": model, "family": "hy4-flash"})[0], 200)
+        calls = []
+
+        def runner(args: list[str], _timeout: float) -> tuple[int, str]:
+            calls.append(args)
+            return 0, json.dumps({"ok": True, "running": [{"name": "hy", "speed_health": {"summary": "VRAM experts: 90% hit"}}]})
+        self.app.runner = runner
+        self.assertEqual(self.app._speed_health("hy"), "Strata info: VRAM experts: 90% hit")
+        self.app._speed_health("hy")
+        self.assertEqual(len(calls), 1)                         # once a minute, not at every poll
+        self.assertIsNone(self.app._speed_health("sq"))
 
     def test_catalog_read_again_after_a_launch(self) -> None:
         # A load may download the model and write Strata's run settings: Strata's list ("installed") is read again

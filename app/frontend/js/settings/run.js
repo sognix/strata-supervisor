@@ -108,9 +108,9 @@ export function runSection(ctx) {
     const no = engine.id === "qwen4" && row.dflash2 === false;
     for (const o of drafting.options) if (o.value === "dflash2") o.disabled = no && drafting.value !== "dflash2";
     // the Coder's draft layer off: no drafter to choose (model_config refuses the two together)
-    const layerOff = engine.id === "flash" && mtp.value === "off";
+    const layerOff = (engine.id === "flash" || engine.id === "hy41") && mtp.value === "off";
     for (const o of drafting.options) if (o.value) o.disabled = o.disabled || (layerOff && drafting.value !== o.value);
-    draftingExplain.textContent = layerOff ? "the draft layer is off, so there is no drafter to choose"
+    draftingExplain.textContent = layerOff ? engine.id === "hy41" ? "drafting is off, so there is no drafter to choose" : "the draft layer is off, so there is no drafter to choose"
       : !no ? (engine.id === "qwen4" && row.dflash2_hint ? `${DFLASH2_HINT}. ${row.dflash2_hint}` : own.hint || DFLASH2_HINT)
         : drafting.value === "dflash2"
           ? `${row.dflash2_note || "Strata does not offer DFlash2 for this build on this card."} Choose Strata's choice.`
