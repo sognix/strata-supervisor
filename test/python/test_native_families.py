@@ -23,6 +23,60 @@ def cfg(**values) -> mc.ModelConfig:
     return mc.from_dict(values, ROOTS)
 
 
+class Hy41Test(unittest.TestCase):
+    """Hy4.1-Flash, the GGUF builds of Strata 0.2.43: one card with --gpu, KV formats, a drafter and options of its own."""
+
+    def flags(self, **values) -> list[str]:
+        return mc.to_flags(cfg(model="IQ2_CH", family="hy4-flash", **values))
+
+    def test_flags(self) -> None:
+        self.assertEqual(self.flags(gpu_roles="0=off,1=main", vision="cpu", parallel=2, context="1m"),
+                         ["--model", "IQ2_CH", "--family", "hy4-flash", "--context", "1m", "--kv", "int8", "--vision", "cpu",
+                          "--parallel", "2", "--gpu", "1"])
+        self.assertNotIn("--gpu", self.flags())                 # Strata's choice of the card
+        self.assertNotIn("--kv", self.flags(kv=""))             # Strata's choice: the AMD engine has no int8
+        self.assertEqual(self.flags(kv="fp16", mtp="off")[-4:], ["--vision", "off", "--drafting", "off"])
+        self.assertEqual(self.flags(drafting="mtp", hy4_resident_experts="on", hy4_expert_vram_gib=12, hy4_draft_tokens=4)[-7:],
+                         ["--drafting", "mtp", "--resident-experts", "--expert-vram", "12", "--draft-tokens", "4"])
+        self.assertIn("--no-resident-experts", self.flags(hy4_resident_experts="off"))
+
+    def test_the_old_builds_keep_their_rules(self) -> None:
+        flags = mc.to_flags(cfg(model="SQ-64", family="hy4-flash", gpu_roles="0=main,1=helper"))
+        self.assertEqual(flags[-2:], ["--gpu-roles", "0=main,1=helper"])
+        self.assertNotIn("--kv", flags)
+        for wrong in ({"vision": "gpu"}, {"drafting": "mtp"}, {"hy4_draft_tokens": 3}):
+            with self.assertRaises(mc.ConfigError):
+                cfg(model="SQ-64", family="hy4-flash", **wrong)
+
+    def test_limits(self) -> None:
+        for wrong in ({"parallel": 17}, {"hy4_draft_tokens": 8}, {"kv": "nvfp4"}, {"mtp": "off", "drafting": "mtp"}):
+            with self.assertRaises(mc.ConfigError):
+                self.flags(**wrong)
+        with self.assertRaises(mc.ConfigError):
+            cfg(model="Q2_0", family="qwen", hy4_expert_vram_gib=4)
+
+    def test_deleting_a_build_keeps_the_shared_shard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data, own = Path(tmp) / "data", Path(tmp) / "own"
+            folder = data / "models" / "hy4-flash"
+            folder.mkdir(parents=True)
+            pack = data / "packs" / "hy4-flash-iq2_ch"
+            pack.mkdir(parents=True)
+            (pack / "dense.bin").write_bytes(b"d" * 10)
+            name = lambda b, n: folder / f"Hy4.1-flash-{b}-0000{n}-of-00002.gguf"  # noqa: E731
+            name("IQ2_CH", 1).write_bytes(b"1")
+            name("IQ2_CH", 2).write_bytes(b"shared")
+            name("IQ2_AH", 2).symlink_to(name("IQ2_CH", 2).name)       # a disk without hard links
+            name("Q4_K_M", 2).symlink_to(name("IQ2_CH", 2).name)
+            result = model_files.delete(str(name("IQ2_CH", 2)), data, own)
+            self.assertEqual(result["freed_bytes"], 0)
+            self.assertFalse(name("IQ2_CH", 2).exists())
+            self.assertEqual({name(b, 2).read_bytes() for b in ("IQ2_AH", "Q4_K_M")}, {b"shared"})
+            # shard 1 takes the data setup prepared from it along
+            self.assertEqual(model_files.delete(str(name("IQ2_CH", 1)), data, own)["freed_bytes"], 11)
+            self.assertFalse(pack.exists())
+
+
 class NativeFlagsTest(unittest.TestCase):
     def test_no_flash_next_settings(self) -> None:
         # The form sends what it always sends; these engines refuse flags they do not know, so they are left out.
@@ -546,7 +600,7 @@ class _Strata:
             {"family": "qwen36", "title": "Qwen3.6-35B-A3B", "sizes": [{"model": "UD-Q4_K_XL", "context_fit": {"fixed_gb": 2.0}}]},
             {"family": "hy4-flash", "title": "Tencent Hy4-Flash", "sizes": [{"model": "SQ-64", "download_gb": 130.5,
                 "hy4": {"placement": {"vram_gb": 15.0, "ram_gb": 40.0, "ssd_gb": 1.2}, "mode": "near_resident_ssd", "context": 131072}},
-                {"model": "Q4_K_M_MTP_Q8_0", "download_gb": 165.0}]},
+                {"model": "IQ2_CH", "download_gb": 165.0}]},
             {"family": "ling-3.2-air", "title": "inclusionAI Ling-3.2-Air", "sizes": [{"model": "SQ-96",
                 "ling32": {"placement": {"vram_gb": 20.0, "ram_gb": 60.0, "ssd_gb": 6.0}, "mode": "cross_tier_ssd"}}]},
             {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [{"model": "Compact", "installed": True, "update_available": True,
@@ -629,15 +683,15 @@ def size_of(name):
     return FILES.get(name)
 """
 
-# strata_control/hy4_gguf.py, ling32_family.py and qwen4_family.py of Strata 0.2.27 (shortened)
+# strata_control/hy4_gguf.py, ling32_family.py and qwen4_family.py of Strata 0.2.27, hy4_gguf.py of 0.2.43 (shortened)
 FAKE_HY4_GGUF = """
-BUILDS = {"Q4_K_M_MTP_Q8_0": {}}
-FILES = {"Hy4-flash-Q4_K_M_MTP_Q8_0-00001-of-00002.gguf": (101, "x"), "Hy4-flash-Q4_K_M_MTP_Q8_0-00002-of-00002.gguf": (63, "y"),
-         "mmproj-Hy4-flash-bf16.gguf": (1, "z")}
+BUILDS = {"IQ2_CH": {}}
+FILES = {"Hy4.1-flash-IQ2_CH-00001-of-00002.gguf": (101, "x"), "Hy4.1-flash-IQ2_CH-00002-of-00002.gguf": (63, "y"),
+         "mmproj-Hy4.1-flash-bf16.gguf": (1, "z")}
 def is_build(name):
     return name in BUILDS
 def files_of(build, vision=True):
-    return ["Hy4-flash-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2)] + (["mmproj-Hy4-flash-bf16.gguf"] if vision else [])
+    return ["Hy4.1-flash-%s-0000%d-of-00002.gguf" % (build, i) for i in (1, 2)] + (["mmproj-Hy4.1-flash-bf16.gguf"] if vision else [])
 def size_of(name):
     return FILES[name][0] if name in FILES else None
 """
@@ -811,11 +865,11 @@ class ProbeTest(unittest.TestCase):
         self.assertIsNone(rows["qwen"]["files"])
         self.assertEqual(hy4["old_files"], [])                  # only Inkling-2-Mini has renamed files
         self.assertEqual(rows["qwen"]["retired_files"], [])
-        # Hy4-Flash's GGUF builds: their own files, and `strata launch` does not download them
+        # Hy4.1-Flash's GGUF builds: their own files, and marked as Hy4.1
         hy4_rows = {r["model"]: r for r in all_rows if r["family"] == "hy4-flash"}
-        self.assertFalse(hy4_rows["SQ-64"]["manual_download"])
-        self.assertTrue(hy4_rows["Q4_K_M_MTP_Q8_0"]["manual_download"])
-        self.assertEqual([f["bytes"] for f in hy4_rows["Q4_K_M_MTP_Q8_0"]["files"]], [101, 63, 1])
+        self.assertFalse(hy4_rows["SQ-64"]["hy41"])
+        self.assertTrue(hy4_rows["IQ2_CH"]["hy41"])
+        self.assertEqual([f["bytes"] for f in hy4_rows["IQ2_CH"]["files"]], [101, 63, 1])
         # Ling-3.2-Air and Qwen4-35B-A3B: native, one folder, the MTP sidecar in the download set
         ling = rows["ling-3.2-air"]
         self.assertEqual((ling["native"], ling["folder"], ling["own_path"]), ("ling32", "ling-3.2-air", False))

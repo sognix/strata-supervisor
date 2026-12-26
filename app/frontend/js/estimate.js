@@ -130,6 +130,8 @@ function nativeEstimate(row) {
     wholeModel: whole, ssdMode: ["cross_tier_ssd", "drive", "ssd_spill"].includes(fit.mode),
     // NemoChonk: what its engine takes in RAM when there is room, a copy of every expert (catalog.py nemochonk_one_card_fit)
     ramFull: typeof fit.ram_full_gb === "number" ? fit.ram_full_gb / scale : null,
+    // Hy4.1-Flash (Strata 0.2.43): Strata's own words when this computer has less RAM than the build wants
+    tight: fit.fit && fit.fit.level === "tight" ? fit.fit.text || "" : null,
     cpuPart: fit.mode === "hybrid_cpu_ffn", tooBig: fit.feasible === false,
     mode: fit.mode || "", contextText: n ? (n % 1024 === 0 ? `${n / 1024}K` : String(n)) : "its default" };
 }
@@ -207,6 +209,7 @@ export function fitOf(cfg) {
     if (est.native === "dsv41" && est.tooBig) {
       return { level: "no", label: "card too small", text: `${text} Strata asks for a card with 12 GB or more.` };
     }
+    if (est.tight !== null) return { level: "slow", label: "SSD reads", text: `${text} ${est.tight}`.trim() };
     if (est.inRam > ram) {
       return { level: "slow", label: "SSD reads",
         text: text + " Strata counted more RAM than this container has, so more is read from the SSD." };

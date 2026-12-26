@@ -224,10 +224,11 @@ The form adapts when you pick one:
   For Inkling-2-Mini Strata measures at the first start whether the drafter makes answers faster on your card and
   keeps it only then; that first start takes a few minutes longer. When the model is split over several NVIDIA cards,
   Inkling-2-Mini runs without the drafter.
-- **Cards:** both models can use several cards (Strata 0.2.20): Hy4-Flash up to 4, Inkling-2-Mini up to 4 NVIDIA
+- **Cards:** both models (Hy4-Flash: Hy4.0) can use several cards (Strata 0.2.20): Hy4-Flash up to 4, Inkling-2-Mini up to 4 NVIDIA
   cards or 2 AMD cards. Strata leaves out the cards beyond that, and the main card could be one of them, so the form
   warns when more cards are on.
-- **Hy4-Flash** (`SQ-64`, `SQ-96`, `SQ-128`) is very large: the smallest build is a 62 GB download, and every build
+- **Hy4-Flash** (`SQ-64`, `SQ-96`, `SQ-128`, Hy4.0): since Strata 0.2.43 these builds can no longer be downloaded; what
+  this section says about Hy4-Flash is for files you already have. The model is very large, and every build
   also needs the 68 GB Engram file, which the engine reads from the SSD all the time (it needs a fast SSD). It runs
   answers one request at a time. SQ-64 is meant for 64 GB of RAM; with less, most of it comes from
   the SSD.
@@ -235,8 +236,8 @@ The form adapts when you pick one:
   model in GGUF form: `GSQ-RCO-IQ3_S` (11.4 GB) and Unsloth's `UD-Q4_K_XL` (17.6 GB). Up to 64 parallel requests.
   Since Strata 0.2.23 the other Unsloth builds (`UD-IQ1_S` to `UD-Q8_K_XL`) are no longer offered and cannot be
   downloaded again. A yellow "no longer offered" means a downloaded build still loads; a red "cannot be loaded" means
-  Strata refuses to load it although its files are on disk (Strata 0.2.29 does that for these builds): pick another
-  version for that config. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
+  Strata refuses to load it although its files are on disk (Strata 0.2.24 to 0.2.42 did that for these builds): pick
+  another version for that config. A build that still uses a file from before 0.2.23 (the old `SQ-20` or the old picture reader) shows "update
   available": Strata has a newer file, the old one keeps working. Click it: on the Models page the old file has a
   green download arrow. It runs Strata's setup for that model again, which downloads the newer file (and the
   DFlash 2 drafter if it is missing); the old file stays until you delete it. A bar under the file shows the
@@ -249,10 +250,34 @@ The form adapts when you pick one:
   Files from older Strata versions: Inkling-2-Mini's old picture reader (`Inkling-2-Mini-Vision.strata`) is still
   used while the new one is not there. The old drafters (`mtp.safetensors`, `dspark-Inkling-2-Mini-Q8_0.gguf`) are
   marked "old drafter, not used since Strata 0.2.23" and can be deleted.
-- **Hy4-Flash GGUF builds** (`Q4_K_M_MTP_Q8_0` "Full model", `Q4_K_M_MTP_Q8_0_Prune25` "Less RAM"; Strata 0.2.25)
-  appear only on a computer with an NVIDIA card. Strata's launch cannot download them: the list marks them "manual
-  download". Loading one shows Strata's error and below it how to get the files by hand. Put them into a folder
-  under `/models` and choose that folder under **GGUF file**. The full build is about 165 GB and needs about 128 GB of RAM.
+- The Hy4-Flash points above are about the older Hy4.0. For the new model see the next section.
+
+### Tencent Hy4.1-Flash
+
+Strata 0.2.43 replaces Hy4.0 with Hy4.1-Flash: `IQ2_CH` "Compact", `IQ2_AH` "Balanced" and `Q4_K_M` "Full quality".
+`IQ2_CH` is tested on an AMD RX 7900 XTX with 45 GB of RAM for the container: about 5 to 6 tokens per second, 38 GB of RAM
+in use. The first start took 7.5 minutes, because Strata checks a 63 GB file once; the next one about 3.5 minutes. The
+two bigger builds are not tested.
+
+- **Size:** `IQ2_CH` is a download of about 128 GB, `Q4_K_M` about 170 GB. Strata also wants about 40 GB of free space to
+  prepare the model. It names 64, 80 and 128 GB of RAM for the three builds; with less, more is read from the SSD, which is slow.
+- **Loading** works like any other model. The first load downloads the files with Strata's setup and then starts the
+  model. You can cancel it; the next load goes on where it stopped. **Check download** and **Plan** say how much is still
+  missing, and show Strata's plan once the files are there.
+- **Card:** one card, the main one.
+- **KV format:** leave it on Strata's choice: `int8`, or `fp16` where Strata's engine has no `int8` (AMD RX 7000 with
+  Strata 0.2.44, where a load with `int8` is refused). **Context:** 4K to 1M.
+- **Parallel requests:** 0 means one at a time, the fastest for one user. Up to 16.
+- **Drafting:** on by default with DFly2.1, a small extra file (0.9 GB) that comes with the download. You can choose the
+  model's own draft layer instead, or switch drafting off.
+- **Pictures:** Strata puts the picture reader on a card of 22 GB and more, else on the CPU. You can choose the place yourself.
+- **Advanced:** whether RAM holds a copy of every expert or only those the card does not hold, how much VRAM the experts
+  get, and how many tokens the drafter guesses.
+- **Dashboard:** while it runs, a line from Strata sums up where the experts are, the context cache and the drafter, and
+  warns when another program takes VRAM.
+- **Your own files:** put both parts of one build into a folder under `/models`, the picture reader (`mmproj-…`) and the
+  drafter (`…DFly2.1…`) beside them, and choose the folder under **GGUF file**.
+- **Deleting:** the builds share their second part (63 GB). It is stored once, and deleting one build keeps it for the others.
 
 ### inclusionAI Ling-3.2-Air and Qwen4-35B-A3B
 

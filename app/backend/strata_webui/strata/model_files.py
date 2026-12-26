@@ -246,6 +246,27 @@ def _file_entries(folder: Path, prefix: str = "") -> list[dict]:
 MAIN_SUBDIR = "main"
 
 
+# Hy4.1-Flash (Strata 0.2.43): shard 1 is a build's own; setup prepares packs/hy4-flash-<build> from it (hy4_gguf.model_key).
+HY41_SHARD1 = re.compile(r"^Hy4\.1-flash-(.+)-00001-of-00002\.gguf$", re.IGNORECASE)
+
+
+def _keep_linked_builds(path: Path) -> bool:
+    """Hy4.1-Flash's builds share shard 2 (63 GB). Strata gives it a second name with a hard link, and where the disk has
+    none with a symlink to the first name (hy4_gguf.deduplicate_shard2). Before that first name is deleted the file moves
+    to the link's name, so the other build keeps it. True when it moved."""
+    if path.is_symlink():
+        return False
+    links = [p for p in _children(path.parent) if p.is_symlink() and os.readlink(p) in (path.name, str(path))]
+    if not links:
+        return False
+    keep = links[0]
+    os.replace(path, keep)            # over the link itself
+    for other in links[1:]:
+        other.unlink()
+        other.symlink_to(keep.name)
+    return True
+
+
 def _family_entries(folder: Path) -> list[dict]:
     """The items of a family folder, with a main/ folder listed by its build folders ("<family>/main/compact")."""
     out = []
@@ -254,6 +275,11 @@ def _family_entries(folder: Path) -> list[dict]:
         if entry["kind"] == "folder" and path.name == MAIN_SUBDIR and any(p.is_dir() for p in _children(path)):
             out.extend(_file_entries(path, f"{folder.name}/{MAIN_SUBDIR}/"))
             continue
+        shard1 = HY41_SHARD1.match(path.name)
+        if shard1 and entry["kind"] == "file":
+            pack = folder.parent.parent / "packs" / f"{folder.name.lower()}-{shard1.group(1).lower()}"
+            if pack.is_dir():
+                entry["pack"], entry["pack_bytes"] = str(pack), _size(pack)[0]
         out.append(entry)
     return out
 
@@ -283,14 +309,16 @@ def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
     entry = next((e for e in current["strata"] + current["own"] if e["path"] == path_text), None)
     if entry is None:
         raise FileError("This entry is not in the lists (any more). Reload the page.")
-    path = Path(entry["path"])
+    path, moved = Path(entry["path"]), False           # moved: another build keeps the file, so nothing is freed
     if entry in current["own"] and not current["own_writable"]:
         raise FileError(f"{own_root} is mounted read-only, so the web UI cannot delete there. Mount it without :ro, or delete on the host.")
     if entry["kind"] == "partial":
         for part in entry["parts"]:                    # an unfinished download: the .part file and its helpers
             Path(part).unlink(missing_ok=True)
     elif entry["kind"] in ("link", "file"):
-        path.unlink()                                  # a link: only the link, never what it points to
+        moved = entry in current["strata"] and _keep_linked_builds(path)
+        if not moved:
+            path.unlink()                              # a link: only the link, never what it points to
         for suffix in MARK_SUFFIXES:                   # its .done and .prepared.json marks
             mark = path.with_name(path.name + suffix)
             if entry in current["strata"] and mark.is_file():
@@ -298,7 +326,7 @@ def delete(path_text: str, strata_data: Path, own_root: Path) -> dict:
     else:
         shutil.rmtree(path)
     # Space comes back only for files with no other name: a link frees nothing, hard-linked files neither.
-    freed = 0 if entry["kind"] == "link" or entry["hard_linked"] else entry["size_bytes"]
+    freed = 0 if entry["kind"] == "link" or entry["hard_linked"] or moved else entry["size_bytes"]
     if entry.get("pack"):
         shutil.rmtree(entry["pack"], ignore_errors=True)
         freed += entry.get("pack_bytes", 0)

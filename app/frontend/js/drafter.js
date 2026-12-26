@@ -28,10 +28,11 @@ export function probeLine(p) {
  * the drafter off and nothing was drafted. "" = a drafter without a word.
  * NemoChonk-Nano-95B-A7B: the same with `--dmtp5` (seen in 0.2.42), and Strata counts no drafted tokens for it, so null
  * (no values) when the engine itself says that it drafts (drafter_on, metrics.py). Else "off" is right.
+ * Hy4.1-Flash: the same (seen in 0.2.44), as long as the config does not turn drafting off.
  */
 export function draftingWord(engine, mtp, drafted) {
   const word = typeof engine.drafting === "string" && engine.drafting ? engine.drafting : null;
   if (word === "off" && /^deepseek-v4\.1-flash-/.test(engine.model || "") && (drafted || mtp !== "off")) return "";
-  if (word === "off" && engine.drafter_on === true) return null;
+  if (word === "off" && engine.drafter_on === true && mtp !== "off") return null;
   return word;
 }

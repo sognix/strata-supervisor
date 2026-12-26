@@ -55,6 +55,26 @@ test("parallel limits: the build's own figure beats the engine's", () => {
   assert.equal(maxParallel({ ...flash, parallel_max: 2 }), 8);  // only native builds bring their own
 });
 
+test("Hy4.1-Flash (Strata 0.2.43): one card, formats and a drafter of its own; Hy4.0 keeps its rules", () => {
+  setup();
+  const hy41 = { family: "hy4-flash", model: "IQ2_CH", native: "hy4", hy41: true, parallel_max: null,
+    files: [{ name: "Hy4.1-flash-IQ2_CH-00001-of-00002.gguf", bytes: 62e9 }, { name: "Hy4.1-flash-DFly2.1-Q8_0.gguf", bytes: 1e9 },
+      { name: "mmproj-Hy4.1-flash-bf16.gguf", bytes: 2e9 }],
+    native_fit: { mode: "near_resident_ssd", context: 131072, placement: { vram_gb: 12, ram_gb: 5, ssd_gb: 6 }, fit: { level: "tight", text: "wants about 64 GB" } } };
+  assert.equal(engineOf(hy41).oneCard, true);
+  assert.deepEqual(kvChoices(hy41, "cuda").map(([v]) => v), ["", "int8", "fp16"]);   // "": Strata takes what its engine can
+  assert.equal(maxParallel(hy41), 16);
+  assert.equal(parallelDefault(hy41), "one at a time");
+  assert.deepEqual(draftingOf(hy41).choices.map(([v]) => v), ["", "mtp"]);
+  assert.equal(draftingOf({ family: "hy4-flash", model: "SQ-64", native: "hy4" }), null);
+  assert.equal(downloadGb(hy41, { vision: "on", mtp: "" }), 65);
+  assert.equal(downloadGb(hy41, { vision: "off", mtp: "off" }), 62);
+  state.models.catalog.rows.push(hy41);
+  const fit = fitOf({ family: "hy4-flash", model: "IQ2_CH" });
+  assert.equal(fit.level, "slow");                 // Strata's own warning, not "fits"
+  assert.match(fit.text, /wants about 64 GB/);
+});
+
 test("drafter line of the overview", () => {
   assert.deepEqual(drafterFact(flash, ""), ["Draft layer", "Strata's choice"]);
   assert.deepEqual(drafterFact({ native: "hy4" }, ""), ["Drafter", "on (built into the model file)"]);
@@ -70,6 +90,9 @@ test("catalog lookups, names and download sizes", () => {
   assert.equal(catalogRow({ family: "", model: "SQ-10" }), inkling);   // unique version: the family may be empty
   assert.equal(groupOf(q36).title, "Qwen3.6-35B-A3B");
   assert.equal(versionLabel(flash), "Fastest");
+  const q4 = (family) => versionLabel({ family, family_title: family, model: "Q4_K_M" });
+  assert.equal(q4("hy4-flash"), "Full quality");
+  assert.equal(q4("ornith"), "Q4_K_M");   // the same name, but Ornith's smallest build
   assert.equal(suggestName(inkling, "32k"), "inkling-2-mini-sq-10-32k");
   assert.equal(downloadGb(inkling, { vision: "on" }), 10);
   assert.equal(downloadGb(inkling, { vision: "off" }), 9);

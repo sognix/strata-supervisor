@@ -445,7 +445,7 @@ export function dashboardPage() {
         : st === "unloading" ? "Unloading." : "Live figures show up when the model is ready."));
       return;
     }
-    show(err ? banner("error", err) : null, liveTiles(m));
+    show(err ? banner("error", err) : null, live.speed_health ? banner("note", live.speed_health) : null, liveTiles(m));
   }
 
   // The config's Logs tab, from the loading card and next to "Test chat" (user, 2026-12-05)

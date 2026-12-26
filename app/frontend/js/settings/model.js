@@ -18,9 +18,6 @@ const OLD_VERSION_TEXT = "Strata Supervisor info: Strata no longer offers this v
 const NOT_LOADABLE_TEXT = "Strata Supervisor info: Strata no longer offers this version and its launch refuses it, "
   + "although the files are on disk. Pick another version.";
 const oldText = (r) => (r.loadable === false ? NOT_LOADABLE_TEXT : OLD_VERSION_TEXT);
-// Hy4-Flash's GGUF builds (catalog.py manual_download): `strata launch` refuses to download them.
-const MANUAL_TEXT = "Strata Supervisor info: Strata's launch cannot download this version. Download its files by hand into "
-  + "a folder under /models and choose that folder under \"GGUF file\".";
 const UPDATE_TEXT = "Strata Supervisor info: Strata has a newer file for this version (the model file or the picture "
   + "reader). The file on disk keeps working. Get the newer one on the Models page.";
 const FIT_BADGE = { ok: "ok", slow: "warn", no: "bad" };
@@ -226,7 +223,6 @@ export function modelSection(ctx) {
     }
     const dl = downloadGb(r, ctx.formConfig());
     const gb = typeof dl === "number" ? `${dl.toFixed(1)} GB` : "size unknown";
-    if (r.manual_download) return [badge("manual download", "warn"), el("span", { class: "hint" }, MANUAL_TEXT)];
     return [badge("download", "acc"), el("span", { class: "hint" }, `downloaded at the first load, ${gb}`)];
   }
 
@@ -256,7 +252,6 @@ export function modelSection(ctx) {
     readsPictures(r) ? badge("pictures") : null,
     typeof dl === "number" ? badge(`${dl.toFixed(1)} GB`, "plain") : null,
     r.installed ? badge("on disk", "ok") : null,
-    !r.installed && r.manual_download ? el("span", { title: MANUAL_TEXT }, badge("manual download", "warn")) : null,
     ...lifecycleBadges(r),
     fit ? badge(fit.label, FIT_BADGE[fit.level]) : null);
   }

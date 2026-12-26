@@ -62,8 +62,13 @@ def _number(value: object) -> int:
 
 
 def _drafter_on(engine: object) -> bool | None:
-    """Whether NemoChonk's engine says it drafts (`engine.nemochonk.drafting.on`, from its INFO line mtp=0|1); None for
-    every other engine. Strata's word `engine.drafting` is always "off" for this family (seen in 0.2.42)."""
+    """Whether the engine itself says that it drafts, for the two families where Strata's word `engine.drafting` is always
+    "off"; None for every other engine. NemoChonk (seen in 0.2.42): `engine.nemochonk.drafting.on`, from its INFO line
+    mtp=0|1. Hy4.1-Flash (seen in 0.2.44): `engine.drafter` names the drafter ("dfly2.1"); whether it does so with
+    drafting off too is not known, so the page looks at the config as well (js/drafter.js)."""
+    if isinstance(engine, dict) and engine.get("arch") == "hy4flash":
+        name = engine.get("drafter")
+        return True if isinstance(name, str) and name not in ("", "none", "off") else None
     for key in ("nemochonk", "drafting"):
         engine = engine.get(key) if isinstance(engine, dict) else None
     on = engine.get("on") if isinstance(engine, dict) else None
